@@ -39,6 +39,7 @@ fn main() -> wry::Result<()> {
         .with_title("Synapse — Açık Kaynak Otonom IDE")
         .with_inner_size(LogicalSize::new(1420.0, 880.0))
         .with_min_inner_size(LogicalSize::new(980.0, 640.0))
+        .with_visible(false)
         .with_decorations(!cfg!(windows))
         .with_theme(Some(Theme::Dark))
         .with_window_icon(app_icon.clone());
@@ -54,10 +55,12 @@ fn main() -> wry::Result<()> {
     let page = format!("{url}/");
     let builder = WebViewBuilder::new()
         .with_url(&url)
-        .with_background_color((9, 10, 18, 255))
+        .with_background_color((5, 5, 7, 255))
         .with_ipc_handler(move |request| {
-            if cfg!(windows) && request.uri().to_string() == page {
-                let _ = proxy.send_event(request.into_body());
+            let uri = request.uri().to_string();
+            let body = request.into_body();
+            if body == "app_ready" || (cfg!(windows) && uri == page) {
+                let _ = proxy.send_event(body);
             }
         });
     #[cfg(windows)]
@@ -81,28 +84,32 @@ fn main() -> wry::Result<()> {
                     .evaluate_script(&format!("window.syncFrame?.({})", window.is_maximized()));
             }
             Event::UserEvent(command) => match command.as_str() {
+                "app_ready" => {
+                    window.set_visible(true);
+                    window.set_focus();
+                }
                 "close" => *control_flow = ControlFlow::Exit,
                 "minimize" => window.set_minimized(true),
                 "maximize" => window.set_maximized(!window.is_maximized()),
                 "drag" => {
                     let _ = window.drag_window();
                 }
-                edge if !window.is_maximized() => {
-                    use ResizeDirection::*;
-                    let direction = match edge {
-                        "n" => North,
-                        "s" => South,
-                        "e" => East,
-                        "w" => West,
-                        "ne" => NorthEast,
-                        "nw" => NorthWest,
-                        "se" => SouthEast,
-                        "sw" => SouthWest,
-                        _ => return,
+                other => {
+                    let dir = match other {
+                        "resize:n" => Some(ResizeDirection::North),
+                        "resize:s" => Some(ResizeDirection::South),
+                        "resize:e" => Some(ResizeDirection::East),
+                        "resize:w" => Some(ResizeDirection::West),
+                        "resize:ne" => Some(ResizeDirection::NorthEast),
+                        "resize:nw" => Some(ResizeDirection::NorthWest),
+                        "resize:se" => Some(ResizeDirection::SouthEast),
+                        "resize:sw" => Some(ResizeDirection::SouthWest),
+                        _ => None,
                     };
-                    let _ = window.drag_resize_window(direction);
+                    if let Some(dir) = dir {
+                        let _ = window.drag_resize_window(dir);
+                    }
                 }
-                _ => {}
             },
             _ => {}
         }
