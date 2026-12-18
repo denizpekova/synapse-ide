@@ -4,6 +4,7 @@ mod providers;
 mod quota;
 mod server;
 mod subscriptions;
+mod updater;
 
 use server::{start_local_server, AppState};
 use std::sync::{Arc, Mutex};

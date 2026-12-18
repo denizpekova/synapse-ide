@@ -10,6 +10,7 @@ use crate::subscriptions::{
     check_subscription_status, launch_terminal_command, test_connection_ping, user_home_dir,
     ConnectionState, SubscriptionAccount, SubscriptionVendor,
 };
+use crate::updater::{check_github_release, download_and_launch_installer, UpdateInfo};
 use axum::{
     extract::State,
     response::Html,
@@ -49,6 +50,7 @@ pub struct AppState {
     pub quotas: Vec<VendorQuota>,
     pub council: Vec<CouncilStep>,
     pub user: UserAccount,
+    pub update_info: UpdateInfo,
     pub status_toast: String,
     pub cancel_tx: Option<watch::Sender<bool>>,
 }
@@ -103,6 +105,7 @@ impl AppState {
             quotas,
             council,
             user,
+            update_info: UpdateInfo::default(),
             status_toast: "Hazır".to_string(),
             cancel_tx: None,
         }
@@ -195,6 +198,7 @@ struct StateSnapshot {
     quotas: Vec<VendorQuota>,
     council: Vec<CouncilStep>,
     user: UserAccount,
+    update_info: UpdateInfo,
     status_toast: String,
 }
 
@@ -296,6 +300,7 @@ struct OkResp {
 
 pub async fn start_local_server(shared: SharedState) -> u16 {
     trigger_refresh_all(shared.clone());
+    trigger_update_check(shared.clone());
 
     let app = Router::new()
         .route("/", get(serve_index))
@@ -329,6 +334,8 @@ pub async fn start_local_server(shared: SharedState) -> u16 {
         .route("/api/custom-providers/delete", post(delete_custom_provider))
         .route("/api/custom-providers/test", post(test_custom_provider_api))
         .route("/api/custom-providers/fetch-models", post(fetch_models_api))
+        .route("/api/update/check", post(check_update_api))
+        .route("/api/update/install", post(install_update_api))
         .with_state(shared);
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -392,6 +399,7 @@ async fn get_state(State(shared): State<SharedState>) -> Json<StateSnapshot> {
         quotas: s.quotas.clone(),
         council: s.council.clone(),
         user: s.user.clone(),
+        update_info: s.update_info.clone(),
         status_toast: s.status_toast.clone(),
     })
 }
@@ -1186,6 +1194,82 @@ async fn sync_quota_api(State(shared): State<SharedState>) -> Json<OkResp> {
     Json(OkResp {
         ok: true,
         message: "Yerel CLI oturum loglarından kotalar güncellendi.".to_string(),
+    })
+}
+
+fn trigger_update_check(shared: SharedState) {
+    {
+        let mut s = shared.lock().unwrap();
+        s.update_info.checking = true;
+    }
+    tokio::spawn(async move {
+        let info = check_github_release().await;
+        let mut s = shared.lock().unwrap();
+        s.update_info = info;
+    });
+}
+
+async fn check_update_api(State(shared): State<SharedState>) -> Json<OkResp> {
+    trigger_update_check(shared);
+    Json(OkResp {
+        ok: true,
+        message: "Güncellemeler kontrol ediliyor...".to_string(),
+    })
+}
+
+async fn install_update_api(State(shared): State<SharedState>) -> Json<OkResp> {
+    let (dl_url, asset_name) = {
+        let mut s = shared.lock().unwrap();
+        if s.update_info.installing {
+            return Json(OkResp {
+                ok: false,
+                message: "Güncelleme zaten indiriliyor.".to_string(),
+            });
+        }
+        let Some(url) = s.update_info.download_url.clone() else {
+            return Json(OkResp {
+                ok: false,
+                message: "İndirilebilir kurulum dosyası bulunamadı.".to_string(),
+            });
+        };
+        let name = s
+            .update_info
+            .asset_name
+            .clone()
+            .unwrap_or_else(|| "Synapse-IDE-Setup-x64.exe".to_string());
+        s.update_info.installing = true;
+        s.update_info.status_text = format!("{name} indiriliyor...");
+        (url, name)
+    };
+
+    let shared_clone = shared.clone();
+    tokio::spawn(async move {
+        match download_and_launch_installer(&dl_url, &asset_name).await {
+            Ok(msg) => {
+                {
+                    let mut s = shared_clone.lock().unwrap();
+                    s.update_info.installing = false;
+                    s.update_info.status_text = msg.clone();
+                    s.status_toast = msg;
+                }
+                #[cfg(target_os = "windows")]
+                {
+                    tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+                    std::process::exit(0);
+                }
+            }
+            Err(err) => {
+                let mut s = shared_clone.lock().unwrap();
+                s.update_info.installing = false;
+                s.update_info.status_text = err.clone();
+                s.status_toast = err;
+            }
+        }
+    });
+
+    Json(OkResp {
+        ok: true,
+        message: "Güncelleme indiriliyor, bitince otomatik kurulup yeniden başlayacak.".to_string(),
     })
 }
 

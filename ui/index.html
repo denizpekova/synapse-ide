@@ -270,6 +270,20 @@
   }
   .hist-item:hover .hist-del { opacity: 1; }
   .hist-del:hover { color: var(--err-fg); background: rgba(255,255,255,0.06); }
+
+  .update-banner {
+    margin: 0 10px 8px;
+    padding: 8px 10px;
+    border-radius: 10px;
+    background: rgba(74, 194, 139, 0.12);
+    border: 1px solid rgba(95, 212, 157, 0.35);
+    display: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12px;
+  }
+  .update-banner.show { display: flex; }
   .msg-code {
     margin-top: 10px; background: var(--bg-code); border: 1px solid var(--border);
     border-radius: 10px; padding: 12px 14px; font-family: var(--font-mono);
@@ -754,6 +768,11 @@
       <div class="file-list" id="file-list"></div>
     </div>
 
+    <div class="update-banner" id="update-banner">
+      <span id="update-banner-text" style="color:var(--ok-fg); font-weight:500;">Yeni sürüm var</span>
+      <button class="btn-white" style="padding:3px 9px; font-size:11.5px;" onclick="installUpdate()">Güncelle</button>
+    </div>
+
     <div class="sidebar-quota" onclick="setView('quota')" title="Ayrıntılı kotaları aç">
       <div class="sq-head">
         <span>Güncel Kotalar (Kalan)</span>
@@ -942,9 +961,23 @@
       <div class="page-scroll">
         <div class="page-container">
           <div class="page-header">
-            <h1 class="page-title">Ayarlar · Özel LLM Sağlayıcıları</h1>
+            <h1 class="page-title">Ayarlar</h1>
           </div>
-          <p style="color:var(--text-secondary); font-size:13.5px; margin-bottom:20px;">
+
+          <div class="settings-card">
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+              <div>
+                <div style="font-size:14.5px; font-weight:500;">Uygulama & Otomatik Güncelleme</div>
+                <div id="update-settings-status" style="font-size:12.5px; color:var(--text-secondary); margin-top:2px;">Kontrol ediliyor...</div>
+              </div>
+              <div style="display:flex; gap:8px;">
+                <button class="btn-ghost" onclick="checkForUpdates()">Güncellemeleri Kontrol Et</button>
+                <button class="btn-white" id="btn-install-update" style="display:none;" onclick="installUpdate()">Şimdi Güncelle</button>
+              </div>
+            </div>
+          </div>
+
+          <p style="color:var(--text-secondary); font-size:13.5px; margin-bottom:14px;">
             OpenRouter, DeepSeek, Groq, Ollama veya herhangi bir OpenAI-uyumlu API URL ve API Key ekleyerek tek model seçicide yeni kategori olarak kullanabilirsin.
           </p>
 
@@ -1187,6 +1220,7 @@ function renderAll(s) {
   const connected = s.accounts.filter(a => a.state.kind === 'Connected').length;
   document.getElementById('subs-count-badge').textContent = `${connected}/3`;
   renderSidebarQuotas(s.quotas || []);
+  renderUpdateUi(s.update_info);
   if (currentView === 'quota' && (!document.activeElement || !document.activeElement.classList.contains('q-input'))) {
     renderQuotaPage(s.quotas || []);
   }
@@ -1964,6 +1998,38 @@ async function resetQuota(vendor) {
 async function syncQuotas() {
   showToast('Yerel CLI loglarından kotalar taranıyor...');
   const r = await api('/api/quota/sync', {});
+  showToast(r.message);
+  pollState();
+}
+
+function renderUpdateUi(u) {
+  if (!u) return;
+  const banner = document.getElementById('update-banner');
+  const bText = document.getElementById('update-banner-text');
+  const sStatus = document.getElementById('update-settings-status');
+  const sBtn = document.getElementById('btn-install-update');
+  if (u.update_available && u.latest_version) {
+    banner.classList.add('show');
+    bText.textContent = u.installing ? 'İndiriliyor...' : `↑ v${u.latest_version} hazır`;
+    if (sBtn) sBtn.style.display = 'inline-flex';
+  } else {
+    banner.classList.remove('show');
+    if (sBtn) sBtn.style.display = 'none';
+  }
+  if (sStatus) {
+    sStatus.textContent = `Mevcut: v${u.current_version} · ${u.status_text}`;
+  }
+}
+
+async function checkForUpdates() {
+  showToast('GitHub Releases kontrol ediliyor...');
+  await api('/api/update/check', {});
+  setTimeout(pollState, 1200);
+}
+
+async function installUpdate() {
+  showToast('Güncelleme indiriliyor ve kuruluyor...');
+  const r = await api('/api/update/install', {});
   showToast(r.message);
   pollState();
 }
