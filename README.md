@@ -15,6 +15,10 @@ An open-source, Rust-powered autonomous multi-agent desktop IDE that unifies off
 - **4-Hour & Weekly Quota Tracking:** Tracks separate 4-hour and weekly usage per provider, syncing from local CLI session logs where available.
 - **Native Rust Performance:** Built with `tokio` + `axum` on the backend and `tao` + `wry` (WebView2) for a lightweight native desktop experience.
 
+## Download
+
+Pre-built installers for **Windows** (`.exe` Setup & `.zip`), **macOS** (Apple Silicon & Intel `.dmg`), and **Linux** (`.deb` & `.tar.gz`) are published on the [Releases](https://github.com/denizpekova/synapse-ide/releases) page.
+
 ## Getting Started
 
 ### Prerequisites

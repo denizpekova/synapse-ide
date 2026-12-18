@@ -1,0 +1,152 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.4.0)"
+        required: true
+        default: "v0.4.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build release binary
+        run: cargo build --release
+      - name: Determine version
+        id: ver
+        shell: pwsh
+        run: |
+          $tag = if ("${{ github.event.inputs.tag }}" -ne "") { "${{ github.event.inputs.tag }}" } else { "${{ github.ref_name }}" }
+          $ver = $tag.TrimStart("v")
+          echo "version=$ver" >> $env:GITHUB_OUTPUT
+          echo "tag=$tag" >> $env:GITHUB_OUTPUT
+      - name: Build Inno Setup installer
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          iscc "/DMyAppVersion=${{ steps.ver.outputs.version }}" installer\windows\synapse-setup.iss
+          Compress-Archive -Path target\release\synapse-ide.exe,LICENSE,README.md -DestinationPath dist\Synapse-IDE-windows-x64.zip -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-artifacts
+          path: dist/*
+
+  build-macos:
+    strategy:
+      matrix:
+        include:
+          - runner: macos-14
+            target: aarch64-apple-darwin
+            arch: arm64
+          - runner: macos-14
+            target: x86_64-apple-darwin
+            arch: x64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Build release binary
+        run: cargo build --release --target ${{ matrix.target }}
+      - name: Package .app and .dmg
+        run: |
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          VER="${TAG#v}"
+          mkdir -p dist "dist/dmg/Synapse IDE.app/Contents/MacOS"
+          cp "target/${{ matrix.target }}/release/synapse-ide" "dist/dmg/Synapse IDE.app/Contents/MacOS/synapse-ide"
+          chmod +x "dist/dmg/Synapse IDE.app/Contents/MacOS/synapse-ide"
+          cat > "dist/dmg/Synapse IDE.app/Contents/Info.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key><string>Synapse IDE</string>
+            <key>CFBundleDisplayName</key><string>Synapse IDE</string>
+            <key>CFBundleIdentifier</key><string>io.github.denizpekova.synapse-ide</string>
+            <key>CFBundleVersion</key><string>${VER}</string>
+            <key>CFBundleShortVersionString</key><string>${VER}</string>
+            <key>CFBundleExecutable</key><string>synapse-ide</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>NSHighResolutionCapable</key><true/>
+          </dict>
+          </plist>
+          EOF
+          ln -s /Applications dist/dmg/Applications
+          hdiutil create -volname "Synapse IDE" -srcfolder dist/dmg -ov -format UDZO "dist/Synapse-IDE-macos-${{ matrix.arch }}.dmg"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-${{ matrix.arch }}-artifacts
+          path: dist/*.dmg
+
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev pkg-config
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build release binary
+        run: cargo build --release
+      - name: Package .deb and .tar.gz
+        run: |
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          VER="${TAG#v}"
+          mkdir -p dist pkg/DEBIAN pkg/usr/bin pkg/usr/share/applications
+          cp target/release/synapse-ide pkg/usr/bin/synapse-ide
+          chmod 755 pkg/usr/bin/synapse-ide
+          cat > pkg/DEBIAN/control <<EOF
+          Package: synapse-ide
+          Version: ${VER}
+          Section: devel
+          Priority: optional
+          Architecture: amd64
+          Depends: libgtk-3-0, libwebkit2gtk-4.1-0
+          Maintainer: denizpekova
+          Description: Open-source autonomous multi-agent IDE in Rust
+          EOF
+          cat > pkg/usr/share/applications/synapse-ide.desktop <<EOF
+          [Desktop Entry]
+          Name=Synapse IDE
+          Comment=Autonomous Multi-Agent IDE
+          Exec=/usr/bin/synapse-ide
+          Terminal=false
+          Type=Application
+          Categories=Development;IDE;
+          EOF
+          dpkg-deb --build pkg "dist/synapse-ide_${VER}_amd64.deb"
+          tar -czf dist/Synapse-IDE-linux-x64.tar.gz -C target/release synapse-ide
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-artifacts
+          path: |
+            dist/*.deb
+            dist/*.tar.gz
+
+  publish-release:
+    needs: [build-windows, build-macos, build-linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.inputs.tag || github.ref_name }}
+          name: "Synapse IDE ${{ github.event.inputs.tag || github.ref_name }}"
+          generate_release_notes: true
+          files: artifacts/*
