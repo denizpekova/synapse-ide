@@ -27,6 +27,9 @@ use tokio::sync::{mpsc, watch};
 const INDEX_HTML: &str = include_str!("../ui/index.html");
 
 pub struct AppState {
+    checkpoints: Vec<crate::checkpoint::Checkpoint>,
+    next_checkpoint: u64,
+    theme: String,
     pub workspace_root: Option<PathBuf>,
     pub files: Vec<String>,
     pub active_file: Option<String>,
@@ -97,6 +100,9 @@ impl AppState {
             planner_turns: 0,
             plan_draft: None,
             messages: Vec::new(),
+            checkpoints: Vec::new(),
+            next_checkpoint: 1,
+            theme: load_json_config("theme.json").unwrap_or_else(|| "iris".into()),
             latest_patch: None,
             sessions,
             current_session_id: None,
@@ -173,6 +179,8 @@ pub type SharedState = Arc<Mutex<AppState>>;
 
 #[derive(Serialize)]
 struct StateSnapshot {
+    theme: String,
+    checkpoint: Option<(u64, String)>,
     workspace_root: Option<String>,
     workspace_name: Option<String>,
     files: Vec<String>,
@@ -316,6 +324,8 @@ pub async fn start_local_server(shared: SharedState) -> u16 {
         .route("/api/pipeline/clear", post(clear_pipeline))
         .route("/api/history/load", post(load_history_session))
         .route("/api/history/delete", post(delete_history_session))
+        .route("/api/patch/undo", post(undo_patch))
+        .route("/api/theme", post(set_theme))
         .route("/api/patch/apply", post(apply_patch))
         .route("/api/council/update", post(update_council))
         .route("/api/council/reset", post(reset_council))
@@ -382,6 +392,8 @@ async fn get_state(State(shared): State<SharedState>) -> Json<StateSnapshot> {
             && s.phase == PipelinePhase::AwaitingPlanApproval
             && s.plan_draft.is_some(),
         messages: s.messages.clone(),
+        theme: s.theme.clone(),
+        checkpoint: s.checkpoints.last().map(|c| (c.id, c.file.clone())),
         latest_patch: s.latest_patch.clone(),
         sessions: s
             .sessions
@@ -423,6 +435,10 @@ async fn pick_workspace(State(shared): State<SharedState>) -> Json<OkResp> {
 
     let files = scan_workspace_rel(&folder, 3);
     let mut s = shared.lock().unwrap();
+    if s.workspace_root.as_ref() != Some(&folder) {
+        s.checkpoints.clear();
+        s.latest_patch = None;
+    }
     s.workspace_root = Some(folder.clone());
     s.files = files;
     s.active_file = None;
@@ -437,6 +453,8 @@ async fn pick_workspace(State(shared): State<SharedState>) -> Json<OkResp> {
 async fn close_workspace(State(shared): State<SharedState>) -> Json<OkResp> {
     let mut s = shared.lock().unwrap();
     s.workspace_root = None;
+    s.checkpoints.clear();
+    s.latest_patch = None;
     s.files.clear();
     s.active_file = None;
     s.editor_content.clear();
@@ -524,11 +542,7 @@ fn spawn_event_bridge(shared: SharedState, mut rx: mpsc::UnboundedReceiver<Orche
                 OrchestratorEvent::Message(msg) => {
                     if let Some(vendor) = msg.from_vendor {
                         let resp_len = msg.content.len();
-                        let prev_len = s
-                            .messages
-                            .last()
-                            .map(|m| m.content.len())
-                            .unwrap_or(200);
+                        let prev_len = s.messages.last().map(|m| m.content.len()).unwrap_or(200);
                         if let Some(q) = s.quotas.iter_mut().find(|q| q.vendor == vendor) {
                             q.record_usage(prev_len, resp_len);
                         }
@@ -803,45 +817,76 @@ async fn delete_history_session(
     })
 }
 
-async fn apply_patch(State(shared): State<SharedState>) -> Json<OkResp> {
-    let (target_path, patch) = {
-        let s = shared.lock().unwrap();
-        let Some(root) = &s.workspace_root else {
-            return Json(OkResp {
-                ok: false,
-                message: "Patch uygulamak için önce klasör seç.".to_string(),
-            });
-        };
-        let Some(p) = s.latest_patch.clone() else {
-            return Json(OkResp {
-                ok: false,
-                message: "Uygulanacak patch yok.".to_string(),
-            });
-        };
-        (root.join(&p.target_file), p)
-    };
+fn reply(ok: bool, message: impl Into<String>) -> Json<OkResp> {
+    Json(OkResp {
+        ok,
+        message: message.into(),
+    })
+}
 
-    if let Some(parent) = target_path.parent() {
-        let _ = fs::create_dir_all(parent);
+async fn set_theme(State(shared): State<SharedState>, Json(req): Json<IdReq>) -> Json<OkResp> {
+    if !matches!(
+        req.id.as_str(),
+        "iris" | "obsidian" | "midnight" | "graphite" | "aurora"
+    ) {
+        return reply(false, "Tema bulunamadı.");
     }
-    match fs::write(&target_path, &patch.content) {
-        Ok(()) => {
-            let mut s = shared.lock().unwrap();
-            if let Some(root) = s.workspace_root.clone() {
-                s.files = scan_workspace_rel(&root, 3);
+    let mut s = shared.lock().unwrap();
+    save_json_config("theme.json", &req.id);
+    s.theme = req.id;
+    reply(true, "Tema değişti.")
+}
+
+async fn apply_patch(
+    State(shared): State<SharedState>,
+    Json(_): Json<serde_json::Value>,
+) -> Json<OkResp> {
+    let mut s = shared.lock().unwrap();
+    let Some(root) = s.workspace_root.clone() else {
+        return reply(false, "Önce proje klasörünü seç.");
+    };
+    let Some(patch) = s.latest_patch.clone() else {
+        return reply(false, "Uygulanacak değişiklik yok.");
+    };
+    match crate::checkpoint::Checkpoint::apply(
+        &root,
+        &patch.target_file,
+        &patch.content,
+        s.next_checkpoint,
+    ) {
+        Ok(point) => {
+            s.next_checkpoint += 1;
+            if s.checkpoints.len() >= 20 {
+                s.checkpoints.remove(0);
             }
+            s.checkpoints.push(point);
+            s.files = scan_workspace_rel(&root, 3);
             s.active_file = Some(patch.target_file.clone());
             s.editor_content = patch.content;
-            s.status_toast = format!("Diske yazıldı: {}", patch.target_file);
-            Json(OkResp {
-                ok: true,
-                message: s.status_toast.clone(),
-            })
+            reply(true, format!("Kaydedildi · {}", patch.target_file))
         }
-        Err(e) => Json(OkResp {
-            ok: false,
-            message: format!("Yazma hatası: {e}"),
-        }),
+        Err(e) => reply(false, e.to_string()),
+    }
+}
+
+async fn undo_patch(State(shared): State<SharedState>, Json(req): Json<IdReq>) -> Json<OkResp> {
+    let mut s = shared.lock().unwrap();
+    let Some(root) = s.workspace_root.clone() else {
+        return reply(false, "Önce proje klasörünü seç.");
+    };
+    let Some(point) = s.checkpoints.last().filter(|c| c.id.to_string() == req.id) else {
+        return reply(false, "Geri alma noktası değişti.");
+    };
+    let file = point.file.clone();
+    match point.restore(&root) {
+        Ok(previous) => {
+            s.checkpoints.pop();
+            s.files = scan_workspace_rel(&root, 3);
+            s.active_file = previous.as_ref().map(|_| file.clone());
+            s.editor_content = previous.unwrap_or_default();
+            reply(true, format!("Geri alındı · {file}"))
+        }
+        Err(e) => reply(false, e.to_string()),
     }
 }
 
@@ -1110,10 +1155,7 @@ async fn add_custom_provider(
             message: "En az bir model adı gir (virgülle ayırabilirsin).".to_string(),
         });
     }
-    let id = format!(
-        "custom-{}",
-        chrono::Utc::now().timestamp_millis()
-    );
+    let id = format!("custom-{}", chrono::Utc::now().timestamp_millis());
     let prov = CustomLlmProvider {
         id,
         name: name.to_string(),
@@ -1319,13 +1361,7 @@ fn scan_workspace_rel(root: &Path, max_depth: usize) -> Vec<String> {
     out
 }
 
-fn collect_rel(
-    root: &Path,
-    dir: &Path,
-    depth: usize,
-    max_depth: usize,
-    out: &mut Vec<String>,
-) {
+fn collect_rel(root: &Path, dir: &Path, depth: usize, max_depth: usize, out: &mut Vec<String>) {
     if depth > max_depth || out.len() >= 180 {
         return;
     }
