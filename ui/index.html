@@ -1,0 +1,1701 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Synapse — Açık Kaynak Otonom IDE</title>
+<style>
+  :root {
+    --bg-sidebar: #191918;
+    --bg-main: #21211F;
+    --bg-elevated: #2A2A27;
+    --bg-composer: #2E2E2B;
+    --bg-hover: #2E2E2B;
+    --bg-active: #343430;
+    --bg-code: #171715;
+    --border: rgba(255, 255, 255, 0.08);
+    --border-strong: rgba(255, 255, 255, 0.14);
+    --text-primary: #ECECE8;
+    --text-secondary: #A6A69E;
+    --text-muted: #787870;
+    --btn-white-bg: #F3F3EF;
+    --btn-white-fg: #191918;
+    --accent-codex: #7CC0FF;
+    --accent-opus: #E28B5B;
+    --accent-agy: #64D9A6;
+    --warn-bg: rgba(217, 155, 67, 0.16);
+    --warn-fg: #E6AD55;
+    --ok-bg: rgba(74, 194, 139, 0.15);
+    --ok-fg: #5FD49D;
+    --err-bg: rgba(229, 98, 108, 0.15);
+    --err-fg: #EB7B84;
+    --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "Inter", system-ui, sans-serif;
+    --font-serif: Georgia, "Cambria", "Times New Roman", serif;
+    --font-mono: "Cascadia Code", "JetBrains Mono", "Consolas", monospace;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    height: 100%;
+    background: var(--bg-main);
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 1.5;
+    overflow: hidden;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .app { display: flex; height: 100vh; width: 100vw; }
+
+  
+  .sidebar {
+    width: 264px; min-width: 240px;
+    background: var(--bg-sidebar);
+    border-right: 1px solid var(--border);
+    display: flex; flex-direction: column;
+    user-select: none;
+  }
+  .sidebar-top {
+    height: 52px; padding: 0 12px;
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .brand { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 14px; }
+  .oss-pill { font-size: 10px; font-weight: 500; padding: 1px 6px; border-radius: 5px; background: rgba(255,255,255,0.06); color: var(--text-muted); }
+
+  .mode-switch {
+    display: flex; background: #252522; border: 1px solid var(--border);
+    border-radius: 8px; padding: 2px; gap: 2px;
+  }
+  .mode-switch button {
+    border: none; background: transparent; color: var(--text-secondary);
+    width: 30px; height: 26px; border-radius: 6px;
+    display: grid; place-items: center; cursor: pointer;
+  }
+  .mode-switch button:hover { color: var(--text-primary); }
+  .mode-switch button.active { background: #3A3A35; color: var(--text-primary); }
+
+  .nav-group { padding: 4px 8px; display: flex; flex-direction: column; gap: 2px; }
+  .nav-item {
+    display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 8px;
+    color: var(--text-secondary); background: transparent; border: none; width: 100%;
+    text-align: left; font-size: 13.5px; font-family: inherit; cursor: pointer;
+  }
+  .nav-item:hover { background: var(--bg-hover); color: var(--text-primary); }
+  .nav-item.active { background: var(--bg-active); color: var(--text-primary); font-weight: 500; }
+  .nav-item svg { width: 16px; height: 16px; flex-shrink: 0; opacity: 0.85; }
+  .nav-badge { margin-left: auto; font-size: 11px; padding: 1px 7px; border-radius: 999px; background: rgba(255,255,255,0.07); color: var(--text-secondary); }
+
+  .sidebar-divider { height: 1px; background: var(--border); margin: 10px 12px; }
+  .section-label {
+    padding: 4px 14px 6px; font-size: 11px; font-weight: 600;
+    letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-muted);
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .ws-empty {
+    margin: 4px 10px 8px; padding: 14px 12px; border-radius: 10px;
+    border: 1px dashed var(--border-strong); background: rgba(255,255,255,0.02); text-align: center;
+  }
+  .ws-empty p { font-size: 12px; color: var(--text-muted); margin-bottom: 10px; }
+  .ws-header {
+    margin: 0 10px 6px; padding: 6px 8px; border-radius: 8px;
+    background: #232320; border: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  }
+  .ws-name { font-size: 12px; font-weight: 500; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ws-btns { display: flex; gap: 4px; flex-shrink: 0; }
+  .icon-mini { border: none; background: transparent; color: var(--text-secondary); cursor: pointer; padding: 2px 5px; border-radius: 5px; font-size: 11px; }
+  .icon-mini:hover { background: var(--bg-hover); color: var(--text-primary); }
+
+  .file-list { flex: 1; overflow-y: auto; padding: 0 8px 10px; }
+  .file-item {
+    display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 7px;
+    font-size: 12.5px; color: var(--text-secondary); cursor: pointer;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .file-item:hover { background: var(--bg-hover); color: var(--text-primary); }
+  .file-item.active { background: var(--bg-active); color: var(--text-primary); }
+
+  .sidebar-footer {
+    border-top: 1px solid var(--border); padding: 10px 12px;
+    display: flex; align-items: center; justify-content: space-between; cursor: pointer;
+  }
+  .sidebar-footer:hover { background: var(--bg-hover); }
+  .footer-user { display: flex; align-items: center; gap: 9px; min-width: 0; }
+  .avatar-dot {
+    width: 28px; height: 28px; border-radius: 50%; background: #2F2F2B;
+    border: 1px solid var(--border-strong); display: grid; place-items: center;
+    font-size: 12px; font-weight: 600; color: var(--text-primary); flex-shrink: 0;
+  }
+  .footer-meta { display: flex; flex-direction: column; min-width: 0; }
+  .footer-name { font-size: 13px; font-weight: 500; color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .footer-sub { font-size: 11px; color: var(--text-muted); }
+
+  .dot { width: 6px; height: 6px; border-radius: 50%; display: inline-block; background: #55554F; }
+  .dot.ok { background: var(--ok-fg); }
+  .dot.warn { background: var(--warn-fg); }
+
+  
+  .main { flex: 1; display: flex; flex-direction: column; min-width: 0; background: var(--bg-main); position: relative; }
+  .view { display: none; flex: 1; min-height: 0; flex-direction: column; }
+  .view.active { display: flex; }
+
+  .btn-white {
+    border: none; background: var(--btn-white-bg); color: var(--btn-white-fg);
+    padding: 7px 14px; border-radius: 8px; font-size: 13px; font-weight: 500;
+    font-family: inherit; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
+  }
+  .btn-white:hover { opacity: 0.9; }
+  .btn-ghost {
+    border: 1px solid var(--border-strong); background: transparent; color: var(--text-primary);
+    padding: 6px 12px; border-radius: 8px; font-size: 12.5px; font-family: inherit; cursor: pointer;
+  }
+  .btn-ghost:hover { background: var(--bg-hover); }
+  .btn-install {
+    border: 1px solid rgba(230, 173, 85, 0.45); background: var(--warn-bg); color: var(--warn-fg);
+    padding: 6px 12px; border-radius: 8px; font-size: 12.5px; font-weight: 500; font-family: inherit; cursor: pointer;
+  }
+
+  
+  .council-topbar {
+    height: 48px; padding: 0 24px; border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  }
+  .stepper { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+  .step-pill {
+    display: flex; align-items: center; gap: 6px; padding: 4px 10px;
+    border-radius: 999px; font-size: 12px; color: var(--text-secondary);
+    background: var(--bg-elevated); border: 1px solid var(--border);
+  }
+  .step-pill.active-step { border-color: var(--accent-codex); color: var(--text-primary); }
+  .step-arrow { color: var(--text-muted); font-size: 11px; }
+
+  .council-stage {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .council-stage.centered {
+    justify-content: center;
+    align-items: center;
+    padding-bottom: 60px;
+  }
+  .council-stage.centered .council-feed { display: none; }
+  .council-stage.centered .composer-outer { width: 100%; max-width: 720px; padding: 0 24px; }
+
+  .hero-header {
+    display: none;
+    text-align: center;
+    margin-bottom: 24px;
+  }
+  .council-stage.centered .hero-header { display: block; }
+  .hero-header h1 {
+    font-family: var(--font-serif);
+    font-size: 34px;
+    font-weight: 400;
+    letter-spacing: -0.015em;
+    color: var(--text-primary);
+  }
+
+  .council-feed { flex: 1; overflow-y: auto; padding: 24px; }
+  .council-inner { max-width: 760px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+
+  .msg-card {
+    background: var(--bg-elevated); border: 1px solid var(--border);
+    border-radius: 14px; padding: 16px 18px;
+  }
+  .msg-card.user { background: #2B2B27; border-color: var(--border-strong); }
+  .msg-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
+  .agent-tag { font-size: 11.5px; font-weight: 600; padding: 2px 8px; border-radius: 6px; }
+  .agent-tag.Codex { background: rgba(124,192,255,0.14); color: var(--accent-codex); }
+  .agent-tag.ClaudeCode { background: rgba(226,139,91,0.16); color: var(--accent-opus); }
+  .agent-tag.AntigravityCli { background: rgba(100,217,166,0.15); color: var(--accent-agy); }
+  .agent-tag.User { background: rgba(255,255,255,0.1); color: var(--text-primary); }
+  .model-tag { font-size: 11px; font-family: var(--font-mono); color: var(--text-muted); background: rgba(255,255,255,0.05); padding: 1px 6px; border-radius: 5px; }
+  .handoff-txt { font-size: 12px; color: var(--text-secondary); }
+  .msg-meta { margin-left: auto; display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--text-muted); }
+  .msg-body { font-size: 13.8px; color: var(--text-primary); white-space: pre-wrap; word-break: break-word; }
+  .msg-code {
+    margin-top: 10px; background: var(--bg-code); border: 1px solid var(--border);
+    border-radius: 10px; padding: 12px 14px; font-family: var(--font-mono);
+    font-size: 12.5px; line-height: 1.55; overflow-x: auto; color: #D8E2EE;
+  }
+
+  
+  .plan-gate-card {
+    background: #262520;
+    border: 1px solid rgba(230, 173, 85, 0.35);
+    border-radius: 12px;
+    padding: 14px 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    flex-wrap: wrap;
+  }
+
+  .inline-patch {
+    background: #1C2621; border: 1px solid rgba(95, 212, 157, 0.35);
+    border-radius: 12px; padding: 12px 16px;
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  }
+
+  
+  .composer-outer {
+    width: 100%;
+    max-width: 760px;
+    margin: 0 auto;
+    padding: 8px 24px 18px;
+    position: relative;
+  }
+  .composer-box-wrap {
+    position: relative;
+  }
+  .synapse-mascot {
+    position: absolute;
+    top: -24px;
+    right: 26px;
+    width: 34px;
+    height: 26px;
+    pointer-events: none;
+    display: none;
+  }
+  .council-stage.centered .synapse-mascot { display: block; }
+
+  .composer-box {
+    background: var(--bg-composer);
+    border: 1px solid rgba(255, 255, 255, 0.13);
+    border-radius: 18px;
+    padding: 14px 16px 10px;
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.28);
+    transition: border-color 0.15s;
+  }
+  .composer-box:focus-within {
+    border-color: rgba(255, 255, 255, 0.24);
+  }
+  .composer-box textarea {
+    width: 100%;
+    background: transparent;
+    border: none;
+    outline: none;
+    resize: none;
+    color: var(--text-primary);
+    font-family: inherit;
+    font-size: 14.5px;
+    line-height: 1.5;
+    min-height: 50px;
+    max-height: 180px;
+  }
+  .composer-box textarea::placeholder { color: var(--text-muted); }
+
+  .composer-inner-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-top: 6px;
+  }
+  .plus-btn {
+    width: 30px; height: 30px; border-radius: 8px;
+    border: none; background: transparent; color: var(--text-secondary);
+    display: grid; place-items: center; cursor: pointer;
+    font-size: 20px; line-height: 1;
+  }
+  .plus-btn:hover { background: rgba(255,255,255,0.08); color: var(--text-primary); }
+
+  
+  .composer-subbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 6px 0;
+    gap: 10px;
+    flex-wrap: wrap;
+    position: relative;
+  }
+  .subbar-group { display: flex; align-items: center; gap: 12px; }
+  .subbar-btn {
+    border: none; background: transparent; color: var(--text-secondary);
+    font-size: 13px; font-family: inherit; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 4px 6px; border-radius: 7px;
+  }
+  .subbar-btn:hover { background: rgba(255,255,255,0.06); color: var(--text-primary); }
+  .cvp-pill {
+    font-size: 10.5px; padding: 1px 6px; border-radius: 5px;
+    background: rgba(255,255,255,0.08); color: var(--text-secondary);
+  }
+
+  
+  .model-popover {
+    position: absolute;
+    right: 0;
+    bottom: 42px;
+    width: 340px;
+    max-height: 420px;
+    overflow-y: auto;
+    background: #252522;
+    border: 1px solid var(--border-strong);
+    border-radius: 14px;
+    padding: 14px;
+    box-shadow: 0 14px 40px rgba(0,0,0,0.48);
+    display: none;
+    flex-direction: column;
+    gap: 10px;
+    z-index: 60;
+  }
+  .model-popover.open { display: flex; }
+  .pop-row { display: flex; flex-direction: column; gap: 4px; }
+  .pop-row label { font-size: 11.5px; color: var(--text-secondary); display: flex; justify-content: space-between; }
+
+  
+  .council-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border);
+    cursor: pointer;
+    font-size: 12px;
+    color: var(--text-secondary);
+    user-select: none;
+  }
+  .council-toggle:hover { border-color: var(--border-strong); color: var(--text-primary); }
+  .toggle-track {
+    width: 30px; height: 17px; border-radius: 999px;
+    background: #3A3A35; position: relative; transition: background 0.18s;
+  }
+  .toggle-track.on { background: var(--ok-fg); }
+  .toggle-thumb {
+    width: 13px; height: 13px; border-radius: 50%;
+    background: #F3F3EF; position: absolute; top: 2px; left: 2px;
+    transition: transform 0.18s;
+  }
+  .toggle-track.on .toggle-thumb { transform: translateX(13px); }
+
+  
+  .cat-group { display: flex; flex-direction: column; gap: 3px; }
+  .cat-title {
+    font-size: 11px; font-weight: 600; text-transform: uppercase;
+    letter-spacing: 0.04em; color: var(--text-muted); padding: 4px 6px 2px;
+    display: flex; align-items: center; gap: 6px;
+  }
+  .cat-item {
+    border: none; background: transparent; color: var(--text-secondary);
+    text-align: left; padding: 6px 8px; border-radius: 7px;
+    font-size: 12.5px; font-family: var(--font-mono); cursor: pointer;
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .cat-item:hover { background: var(--bg-hover); color: var(--text-primary); }
+  .cat-item.selected { background: var(--bg-active); color: var(--text-primary); font-weight: 600; }
+
+  
+  .sidebar-quota {
+    border-top: 1px solid var(--border);
+    padding: 8px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    cursor: pointer;
+  }
+  .sidebar-quota:hover { background: rgba(255,255,255,0.02); }
+  .sq-head {
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 10.5px; font-weight: 600; letter-spacing: 0.04em;
+    text-transform: uppercase; color: var(--text-muted);
+  }
+  .sq-row { display: flex; align-items: center; gap: 7px; font-size: 11.5px; }
+  .sq-name { width: 66px; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sq-track { flex: 1; height: 5px; background: #2B2B27; border-radius: 999px; overflow: hidden; }
+  .sq-fill { height: 100%; border-radius: 999px; transition: width 0.25s ease; }
+  .sq-pct { width: 34px; text-align: right; font-family: var(--font-mono); font-size: 11px; color: var(--text-secondary); }
+
+  .quota-card {
+    background: var(--bg-elevated);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 18px;
+    margin-bottom: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .quota-bar-block { display: flex; flex-direction: column; gap: 5px; }
+  .quota-bar-head { display: flex; justify-content: space-between; font-size: 12.5px; color: var(--text-secondary); }
+  .quota-bar-track { width: 100%; height: 8px; background: var(--bg-code); border-radius: 999px; overflow: hidden; border: 1px solid var(--border); }
+  .quota-bar-fill { height: 100%; border-radius: 999px; transition: width 0.25s ease; }
+  .quota-meta-row { display: flex; gap: 16px; flex-wrap: wrap; font-size: 12px; color: var(--text-muted); }
+  .quota-cal-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding-top: 8px; border-top: 1px solid var(--border); font-size: 12px; color: var(--text-muted); }
+  .quota-cal-row input {
+    width: 64px; background: var(--bg-code); border: 1px solid var(--border);
+    border-radius: 6px; padding: 4px 7px; color: var(--text-primary); font-family: var(--font-mono); font-size: 12px;
+  }
+
+  
+  .effort-bar {
+    display: flex;
+    gap: 4px;
+    background: #1B1B19;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 3px;
+  }
+  .effort-btn {
+    flex: 1;
+    border: none;
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 11.5px;
+    font-family: inherit;
+    padding: 4px 6px;
+    border-radius: 6px;
+    cursor: pointer;
+  }
+  .effort-btn:hover { color: var(--text-primary); }
+  .effort-btn.active { background: #363632; color: var(--text-primary); font-weight: 600; }
+
+  .settings-card {
+    background: var(--bg-elevated);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 18px;
+    margin-bottom: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .preset-row { display: flex; gap: 6px; flex-wrap: wrap; }
+  .preset-chip {
+    border: 1px solid var(--border); background: #22221F; color: var(--text-secondary);
+    padding: 3px 9px; border-radius: 999px; font-size: 11.5px; cursor: pointer; font-family: inherit;
+  }
+  .preset-chip:hover { color: var(--text-primary); border-color: var(--border-strong); }
+
+  .mini-select {
+    background: #1B1B19; border: 1px solid var(--border); color: var(--text-primary);
+    border-radius: 7px; padding: 6px 8px; font-size: 12.5px; font-family: inherit; outline: none;
+  }
+
+  
+  .page-scroll { flex: 1; overflow-y: auto; padding: 40px 32px 60px; }
+  .page-container { max-width: 780px; margin: 0 auto; }
+  .page-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 22px; }
+  .page-title { font-size: 28px; font-weight: 500; letter-spacing: -0.02em; }
+
+  .toolbar-row { display: flex; align-items: center; gap: 10px; margin-bottom: 26px; flex-wrap: wrap; }
+  .search-box {
+    flex: 1; min-width: 200px; display: flex; align-items: center; gap: 8px;
+    background: var(--bg-elevated); border: 1px solid var(--border); border-radius: 10px; padding: 8px 12px;
+  }
+  .search-box input { background: transparent; border: none; outline: none; color: var(--text-primary); font-size: 13.5px; width: 100%; font-family: inherit; }
+  .pill-tabs { display: flex; gap: 4px; }
+  .pill-tab { border: none; background: transparent; color: var(--text-secondary); padding: 7px 12px; border-radius: 8px; font-size: 13px; font-family: inherit; cursor: pointer; }
+  .pill-tab:hover { color: var(--text-primary); background: var(--bg-hover); }
+  .pill-tab.active { background: #363632; color: var(--text-primary); font-weight: 500; }
+
+  .sub-list { display: flex; flex-direction: column; }
+  .sub-row { padding: 16px 6px; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 10px; }
+  .sub-row-main { display: flex; align-items: center; gap: 14px; }
+  .vendor-icon {
+    width: 38px; height: 38px; border-radius: 10px; background: var(--bg-elevated);
+    border: 1px solid var(--border); display: grid; place-items: center; flex-shrink: 0;
+  }
+  .sub-info { flex: 1; min-width: 0; }
+  .sub-name { font-size: 14.5px; font-weight: 500; }
+  .sub-desc { font-size: 13px; color: var(--text-secondary); margin-top: 2px; }
+  .sub-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+
+  .status-pill { font-size: 12px; font-weight: 500; padding: 4px 10px; border-radius: 7px; }
+  .status-pill.ok { background: var(--ok-bg); color: var(--ok-fg); }
+  .status-pill.warn { background: var(--warn-bg); color: var(--warn-fg); }
+  .status-pill.err { background: var(--err-bg); color: var(--err-fg); }
+  .status-pill.neutral { background: rgba(255,255,255,0.06); color: var(--text-secondary); }
+
+  .sub-extra { padding-left: 52px; display: flex; flex-direction: column; gap: 6px; }
+  .sub-cmd-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; color: var(--text-muted); }
+  .sub-cmd-row input {
+    background: var(--bg-code); border: 1px solid var(--border); border-radius: 6px;
+    padding: 4px 8px; color: var(--text-primary); font-family: var(--font-mono); font-size: 12px; width: 170px;
+  }
+
+  .role-card {
+    background: var(--bg-elevated); border: 1px solid var(--border);
+    border-radius: 12px; padding: 16px; margin-bottom: 12px;
+    display: flex; flex-direction: column; gap: 10px;
+  }
+  .role-card-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .field-input {
+    background: var(--bg-code); border: 1px solid var(--border); border-radius: 8px;
+    padding: 7px 10px; color: var(--text-primary); font-family: inherit; font-size: 13px; outline: none;
+  }
+  .field-textarea {
+    width: 100%; background: var(--bg-code); border: 1px solid var(--border); border-radius: 8px;
+    padding: 8px 10px; color: var(--text-primary); font-family: inherit; font-size: 12.8px;
+    min-height: 64px; resize: vertical; outline: none;
+  }
+
+  
+  .code-topbar {
+    height: 48px; padding: 0 18px; border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  }
+  .code-split { flex: 1; display: grid; grid-template-columns: 1fr 1fr; min-height: 0; }
+  .pane { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--border); }
+  .pane:last-child { border-right: none; }
+  .pane-head { padding: 10px 16px; font-size: 12px; font-weight: 600; color: var(--text-secondary); border-bottom: 1px solid var(--border); }
+  .code-editor {
+    flex: 1; width: 100%; background: var(--bg-code); color: var(--text-primary);
+    border: none; outline: none; resize: none; padding: 14px 16px;
+    font-family: var(--font-mono); font-size: 13px; line-height: 1.6;
+  }
+  .diff-view { flex: 1; overflow: auto; background: var(--bg-code); padding: 14px 16px; font-family: var(--font-mono); font-size: 12.5px; line-height: 1.6; }
+  .diff-add { color: #8FE6BA; background: rgba(74, 194, 139, 0.08); padding: 0 6px; border-radius: 3px; }
+
+  
+  .modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,0.62); display: none; place-items: center; z-index: 80; }
+  .modal-backdrop.open { display: grid; }
+  .modal-card {
+    width: 400px; max-width: 92vw; background: var(--bg-elevated);
+    border: 1px solid var(--border-strong); border-radius: 16px; padding: 22px;
+    display: flex; flex-direction: column; gap: 12px;
+  }
+  .modal-card h2 { font-size: 18px; font-weight: 500; }
+  .modal-card p { font-size: 12.5px; color: var(--text-secondary); }
+
+  .toast {
+    position: fixed; bottom: 14px; right: 18px; background: #2C2C28;
+    border: 1px solid var(--border-strong); color: var(--text-primary);
+    padding: 8px 14px; border-radius: 10px; font-size: 12.5px;
+    opacity: 0; pointer-events: none; transition: opacity 0.2s; z-index: 90;
+  }
+  .toast.show { opacity: 1; }
+
+  ::-webkit-scrollbar { width: 7px; height: 7px; }
+  ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.12); border-radius: 4px; }
+</style>
+</head>
+<body>
+<div class="app">
+  
+  <aside class="sidebar">
+    <div class="sidebar-top">
+      <div class="brand">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#64D9A6" stroke-width="2">
+          <path d="M12 3L4 7.5v9L12 21l8-4.5v-9L12 3z"/>
+          <path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/>
+        </svg>
+        Synapse <span class="oss-pill">OSS</span>
+      </div>
+      <div class="mode-switch">
+        <button id="sw-council" class="active" onclick="setView('council')" title="Konsey Akışı">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+        </button>
+        <button id="sw-code" onclick="setView('code')" title="Kod & Diff">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <div class="nav-group">
+      <button class="nav-item" onclick="newSession()">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+        Yeni
+      </button>
+      <button class="nav-item active" id="nav-council" onclick="setView('council')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+        Konsey Akışı
+      </button>
+      <button class="nav-item" id="nav-roles" onclick="setView('roles')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        Konsey & Roller
+      </button>
+      <button class="nav-item" id="nav-code" onclick="setView('code')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+        Kod & Diff
+      </button>
+      <button class="nav-item" id="nav-subs" onclick="setView('subs')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></svg>
+        Abonelikler
+        <span class="nav-badge" id="subs-count-badge">0/3</span>
+      </button>
+      <button class="nav-item" id="nav-quota" onclick="setView('quota')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 20V10"/><path d="M12 20V4"/><path d="M6 20v-6"/></svg>
+        Kotalar
+      </button>
+      <button class="nav-item" id="nav-settings" onclick="setView('settings')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+        Ayarlar
+      </button>
+    </div>
+
+    <div class="sidebar-divider"></div>
+    <div class="section-label">
+      <span>Çalışma Alanı</span>
+      <button class="icon-mini" onclick="pickWorkspace()">+ Seç</button>
+    </div>
+
+    <div id="ws-empty" class="ws-empty">
+      <p>Henüz proje klasörü seçilmedi.</p>
+      <button class="btn-white" style="width:100%; justify-content:center; padding:6px 10px; font-size:12.5px;" onclick="pickWorkspace()">Klasör Seç</button>
+    </div>
+
+    <div id="ws-active" style="display:none; flex:1; flex-direction:column; min-height:0;">
+      <div class="ws-header">
+        <span class="ws-name" id="ws-name"></span>
+        <div class="ws-btns">
+          <button class="icon-mini" onclick="pickWorkspace()">Değiştir</button>
+          <button class="icon-mini" onclick="closeWorkspace()">×</button>
+        </div>
+      </div>
+      <div class="file-list" id="file-list"></div>
+    </div>
+
+    <div class="sidebar-quota" onclick="setView('quota')" title="Ayrıntılı kotaları aç">
+      <div class="sq-head">
+        <span>Güncel Kotalar (Kalan)</span>
+        <span style="font-size:10px; opacity:.7;">4s / Hafta</span>
+      </div>
+      <div id="sidebar-quota-rows"></div>
+    </div>
+
+    <div class="sidebar-footer" onclick="openAccountModal()">
+      <div class="footer-user">
+        <div class="avatar-dot" id="user-avatar">M</div>
+        <div class="footer-meta">
+          <span class="footer-name" id="user-name">Misafir</span>
+          <span class="footer-sub" id="user-sub">Hesap aç / Giriş yap</span>
+        </div>
+      </div>
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#75756E" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+    </div>
+  </aside>
+
+  
+  <main class="main">
+    
+    <section class="view active" id="view-council">
+      <div class="council-topbar">
+        <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+          <div class="council-toggle" onclick="toggleCouncilMode()" title="Konsey modunu aç veya kapat">
+            <span>Konsey Modu</span>
+            <div class="toggle-track on" id="council-track"><div class="toggle-thumb"></div></div>
+          </div>
+          <div class="stepper" id="dynamic-stepper"></div>
+        </div>
+        <div style="display:flex; align-items:center; gap:10px;">
+          <span style="font-size:12px; color:var(--text-secondary);" id="phase-label">Beklemede</span>
+          <button class="btn-ghost" id="btn-edit-roles" style="padding:4px 10px; font-size:12px;" onclick="setView('roles')">Rolleri Düzenle</button>
+        </div>
+      </div>
+
+      <div class="council-stage centered" id="council-stage">
+        <div class="hero-header">
+          <h1 id="hero-greeting">Sırada ne var?</h1>
+        </div>
+
+        <div class="council-feed" id="council-feed">
+          <div class="council-inner" id="council-messages"></div>
+        </div>
+
+        <div class="composer-outer">
+          <div class="composer-box-wrap">
+            
+            <svg class="synapse-mascot" viewBox="0 0 40 30" fill="none">
+              <polygon points="20,2 34,10 34,24 20,30 6,24 6,10" fill="#2A3A35" stroke="#64D9A6" stroke-width="2"/>
+              <circle cx="15" cy="15" r="2.2" fill="#ECECE8"/>
+              <circle cx="25" cy="15" r="2.2" fill="#ECECE8"/>
+              <path d="M16 21 Q20 24 24 21" stroke="#64D9A6" stroke-width="1.8" stroke-linecap="round"/>
+            </svg>
+
+            <div class="composer-box">
+              <textarea id="goal-input" spellcheck="false" placeholder="Bir görev tanımlayın veya bir soru sorun"></textarea>
+              <div class="composer-inner-bar">
+                <button class="plus-btn" onclick="pickWorkspace()" title="Çalışma Alanı Klasörü Seç">+</button>
+                <div style="display:flex; gap:8px; align-items:center;">
+                  <button class="btn-ghost" id="btn-stop" style="display:none; color:var(--err-fg); border-color:rgba(235,123,132,0.4);" onclick="stopPipeline()">Durdur</button>
+                  <button class="btn-white" id="btn-start" onclick="startPipeline()">Gönder</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          
+          <div class="composer-subbar">
+            <div class="subbar-group">
+              <button class="subbar-btn" onclick="newSession()">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+                Sıfırdan başla
+              </button>
+              <button class="subbar-btn" onclick="pickWorkspace()">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+                <span id="subbar-ws">Yerel · Klasör Seç</span>
+              </button>
+              <select class="mini-select" id="mode-select" style="padding:3px 7px; font-size:12px;">
+                <option value="DemoSimulation">Demo</option>
+                <option value="LiveCli">Resmi CLI</option>
+              </select>
+            </div>
+
+            <div class="subbar-group">
+              <button class="subbar-btn" onclick="toggleModelPopover(event)">
+                <span id="subbar-models">gpt-6.3-codex · opus-5-5</span>
+                <span class="cvp-pill" id="subbar-effort">Orta</span>
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+              </button>
+            </div>
+
+            
+            <div class="model-popover" id="model-popover" onclick="event.stopPropagation()">
+              <div style="font-size:13px; font-weight:500; display:flex; justify-content:space-between; align-items:center;">
+                <span id="popover-title">Konsey Model Seçimi</span>
+                <select class="mini-select" id="rounds-select" style="padding:2px 6px; font-size:11.5px;">
+                  <option value="2">Maks 2 Tur</option>
+                  <option value="3" selected>Maks 3 Tur</option>
+                  <option value="5">Maks 5 Tur</option>
+                </select>
+              </div>
+              <div>
+                <div style="font-size:11px; color:var(--text-muted); margin-bottom:4px;">Efor (Düşünme Seviyesi)</div>
+                <div class="effort-bar" id="effort-bar">
+                  <button class="effort-btn" data-ef="Low" onclick="setEffort('Low')">Düşük</button>
+                  <button class="effort-btn active" data-ef="Medium" onclick="setEffort('Medium')">Orta</button>
+                  <button class="effort-btn" data-ef="High" onclick="setEffort('High')">Yüksek</button>
+                  <button class="effort-btn" data-ef="Max" onclick="setEffort('Max')">Maks</button>
+                </div>
+              </div>
+              <div id="popover-rows" style="display:flex; flex-direction:column; gap:10px;"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    
+    <section class="view" id="view-roles">
+      <div class="page-scroll">
+        <div class="page-container">
+          <div class="page-header">
+            <h1 class="page-title">Konsey & Roller</h1>
+            <div style="display:flex; gap:8px;">
+              <button class="btn-ghost" onclick="resetCouncil()">Varsayılana Dön</button>
+              <button class="btn-white" onclick="saveCouncil()">Değişiklikleri Kaydet</button>
+            </div>
+          </div>
+          <p style="color:var(--text-secondary); font-size:13.5px; margin-bottom:20px;">
+            1. aşama (Danışman) önce seninle konuşup planı netleştirir. Sen onaylamadan 2. ve 3. aşamadaki modeller devreye girmez.
+          </p>
+          <div id="roles-editor"></div>
+        </div>
+      </div>
+    </section>
+
+    
+    <section class="view" id="view-subs">
+      <div class="page-scroll">
+        <div class="page-container">
+          <div class="page-header">
+            <h1 class="page-title">Abonelikler</h1>
+          </div>
+          <div class="toolbar-row">
+            <div class="search-box">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#75756E" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              <input id="sub-search" type="text" placeholder="Ara" oninput="renderSubscriptions()" />
+            </div>
+            <div class="pill-tabs">
+              <button class="pill-tab active" onclick="setSubFilter('all', this)">Tümü</button>
+              <button class="pill-tab" onclick="setSubFilter('connected', this)">Bağlı</button>
+              <button class="pill-tab" onclick="setSubFilter('pending', this)">Kurulum</button>
+            </div>
+            <button class="btn-white" onclick="refreshSubs()">Tümünü Tara</button>
+          </div>
+          <div style="display:flex; justify-content:space-between; margin-bottom:8px; font-size:14px; font-weight:500;">
+            <span>Resmi Abonelikleriniz</span>
+            <span style="font-size:12.5px; color:var(--text-muted); font-weight:400;">Codex · Claude Code · Antigravity CLI</span>
+          </div>
+          <div class="sub-list" id="sub-list"></div>
+        </div>
+      </div>
+    </section>
+
+    
+    <section class="view" id="view-quota">
+      <div class="page-scroll">
+        <div class="page-container">
+          <div class="page-header">
+            <h1 class="page-title">Güncel Kotalar</h1>
+            <button class="btn-white" onclick="syncQuotas()">⟳ Kotaları Tara</button>
+          </div>
+          <p style="color:var(--text-secondary); font-size:13.5px; margin-bottom:22px;">
+            Codex, Claude Code ve Antigravity CLI oturum loglarından son 4 saatlik ve haftalık kota kullanımları ayrı ayrı okunur.
+          </p>
+          <div id="quota-cards"></div>
+        </div>
+      </div>
+    </section>
+
+    
+    <section class="view" id="view-settings">
+      <div class="page-scroll">
+        <div class="page-container">
+          <div class="page-header">
+            <h1 class="page-title">Ayarlar · Özel LLM Sağlayıcıları</h1>
+          </div>
+          <p style="color:var(--text-secondary); font-size:13.5px; margin-bottom:20px;">
+            OpenRouter, DeepSeek, Groq, Ollama veya herhangi bir OpenAI-uyumlu API URL ve API Key ekleyerek tek model seçicide yeni kategori olarak kullanabilirsin.
+          </p>
+
+          <div class="settings-card">
+            <div style="font-size:14px; font-weight:500;">Yeni Sağlayıcı Ekle</div>
+            <div class="preset-row">
+              <button class="preset-chip" onclick="fillPreset('OpenRouter','https://openrouter.ai/api/v1','deepseek/deepseek-r1, qwen/qwen3-coder, moonshotai/kimi-k2')">OpenRouter</button>
+              <button class="preset-chip" onclick="fillPreset('DeepSeek','https://api.deepseek.com/v1','deepseek-reasoner, deepseek-chat')">DeepSeek</button>
+              <button class="preset-chip" onclick="fillPreset('Groq','https://api.groq.com/openai/v1','llama-3.3-70b-versatile, qwen-qwq-32b')">Groq</button>
+              <button class="preset-chip" onclick="fillPreset('Ollama (Yerel)','http://localhost:11434/v1','qwen2.5-coder:32b, llama3.3')">Ollama (Yerel)</button>
+            </div>
+            <input class="field-input" id="cp-name" type="text" placeholder="Sağlayıcı Adı (örn. OpenRouter)" />
+            <input class="field-input" id="cp-url" type="text" placeholder="API Base URL (örn. https://openrouter.ai/api/v1)" />
+            <div style="display:flex; gap:8px;">
+              <input class="field-input" id="cp-key" type="password" style="flex:1;" placeholder="API Key (yerel Ollama için boş bırakabilirsin)" />
+              <button class="btn-ghost" id="btn-fetch-models" onclick="fetchCustomModels()">Modelleri Çek</button>
+            </div>
+            <input class="field-input" id="cp-models" type="text" placeholder="Modeller (API Key girip 'Modelleri Çek'e bas veya virgülle yaz)" />
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <span id="cp-fetch-status" style="font-size:12px; color:var(--text-muted);"></span>
+              <button class="btn-white" onclick="addCustomProvider()">Sağlayıcı Ekle</button>
+            </div>
+          </div>
+
+          <div style="font-size:14px; font-weight:500; margin-bottom:10px;">Ekli Sağlayıcılar</div>
+          <div id="custom-providers-list"></div>
+        </div>
+      </div>
+    </section>
+
+    
+    <section class="view" id="view-code">
+      <div class="code-topbar">
+        <span style="font-family:var(--font-mono); font-size:12.5px; color:var(--text-secondary);" id="active-file-label">Dosya seçilmedi</span>
+        <div style="display:flex; gap:8px;">
+          <button class="btn-ghost" onclick="saveCurrentFile()">Kaydet</button>
+          <button class="btn-white" id="btn-apply-top" style="display:none;" onclick="applyPatch()">Patch'i Diske Uygula</button>
+        </div>
+      </div>
+      <div class="code-split">
+        <div class="pane">
+          <div class="pane-head">Kod Editörü</div>
+          <textarea class="code-editor" id="code-editor" spellcheck="false"></textarea>
+        </div>
+        <div class="pane">
+          <div class="pane-head" id="diff-title">Önerilen Değişiklik (Diff)</div>
+          <div class="diff-view" id="diff-view">
+            <span style="color:var(--text-muted);">Konsey kod ürettiğinde burada önizleme görünür.</span>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div class="modal-backdrop" id="account-modal" onclick="if(event.target===this) closeAccountModal()">
+  <div class="modal-card">
+    <h2>Synapse Hesabı</h2>
+    <p>Açık kaynak Synapse hesabınla ayarlarını ve konsey rollerini profilinde tut. Web sitemiz yayına girdiğinde tek tıkla senkronize olacak.</p>
+    <div id="acc-signed-out" style="display:flex; flex-direction:column; gap:10px;">
+      <input class="field-input" id="acc-username" type="text" placeholder="Kullanıcı adı (örn. Faxror)" />
+      <input class="field-input" id="acc-email" type="email" placeholder="E-posta adresi" />
+      <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:4px;">
+        <button class="btn-ghost" onclick="closeAccountModal()">İptal</button>
+        <button class="btn-white" onclick="signInAccount()">Hesap Oluştur / Giriş Yap</button>
+      </div>
+    </div>
+    <div id="acc-signed-in" style="display:none; flex-direction:column; gap:12px;">
+      <div style="background:var(--bg-code); border:1px solid var(--border); border-radius:10px; padding:12px;">
+        <div style="font-weight:500;" id="acc-info-name"></div>
+        <div style="font-size:12.5px; color:var(--text-secondary);" id="acc-info-email"></div>
+      </div>
+      <div style="display:flex; justify-content:flex-end; gap:8px;">
+        <button class="btn-ghost" onclick="closeAccountModal()">Kapat</button>
+        <button class="btn-ghost" style="color:var(--err-fg);" onclick="signOutAccount()">Çıkış Yap</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+let appState = null;
+let currentView = 'council';
+let subFilter = 'all';
+let editorDirty = false;
+let lastRenderKey = '';
+let rolesRendered = false;
+
+const MODEL_CATALOG = {
+  Codex: ['gpt-6.3-codex', 'gpt-6.3', 'gpt-5.4-codex', 'gpt-5.3-codex', 'o4-mini', 'o3'],
+  ClaudeCode: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-opus-4-6', 'claude-sonnet-4-6', 'claude-haiku-4-5'],
+  AntigravityCli: [
+    'gemini-neon',
+    'gemini-carbon',
+    'gemini-helium',
+    'gemini-hydrogen',
+    'orchestrator-gemini-neon-high'
+  ]
+};
+
+const EFFORT_LABELS = { Low: 'Düşük', Medium: 'Orta', High: 'Yüksek', Max: 'Maks' };
+
+const VENDOR_NAMES = {
+  Codex: 'OpenAI Codex',
+  ClaudeCode: 'Claude Code',
+  AntigravityCli: 'Antigravity CLI'
+};
+
+const VENDOR_SVGS = {
+  Codex: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#7CC0FF" stroke-width="1.8"><polygon points="12 2 20.66 7 20.66 17 12 22 3.34 17 3.34 7 12 2"/><circle cx="12" cy="12" r="3"/></svg>`,
+  ClaudeCode: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#E28B5B" stroke-width="1.8"><path d="M12 2v20M2 12h20M4.93 4.93l14.14 14.14M19.07 4.93L4.93 19.07"/></svg>`,
+  AntigravityCli: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#64D9A6" stroke-width="1.8"><path d="M12 2C12 8 16 12 22 12C16 12 12 16 12 22C12 16 8 12 2 12C8 12 12 8 12 2Z"/></svg>`
+};
+
+function setView(v) {
+  currentView = v;
+  ['council', 'roles', 'subs', 'quota', 'settings', 'code'].forEach(id => {
+    document.getElementById('view-' + id).classList.toggle('active', id === v);
+    const nav = document.getElementById('nav-' + id);
+    if (nav) nav.classList.toggle('active', id === v);
+  });
+  document.getElementById('sw-council').classList.toggle('active', v === 'council');
+  document.getElementById('sw-code').classList.toggle('active', v === 'code');
+  if (v === 'roles' && appState) renderRolesEditor(appState.council);
+  if (v === 'quota' && appState) renderQuotaPage(appState.quotas);
+  if (v === 'settings' && appState) renderCustomProviders(appState.custom_providers || []);
+}
+
+function setSubFilter(f, btn) {
+  subFilter = f;
+  document.querySelectorAll('.pill-tab').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  renderSubscriptions();
+}
+
+function toggleModelPopover(e) {
+  e.stopPropagation();
+  const pop = document.getElementById('model-popover');
+  const opening = !pop.classList.contains('open');
+  pop.classList.toggle('open', opening);
+  if (opening && appState) renderModelPopover(appState);
+}
+document.addEventListener('click', () => {
+  document.getElementById('model-popover').classList.remove('open');
+});
+
+async function toggleCouncilMode() {
+  if (!appState) return;
+  const next = !appState.council_mode;
+  const r = await api('/api/mode/set', {
+    council_mode: next,
+    direct_vendor: appState.direct_vendor,
+    direct_model: appState.direct_model
+  });
+  showToast(r.message);
+  await pollState();
+  const pop = document.getElementById('model-popover');
+  if (pop.classList.contains('open') && appState) renderModelPopover(appState);
+}
+
+function showToast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(window._t);
+  window._t = setTimeout(() => el.classList.remove('show'), 2800);
+}
+
+async function api(path, body) {
+  const res = await fetch(path, body !== undefined ? {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  } : undefined);
+  return res.json();
+}
+
+async function pollState() {
+  try {
+    const s = await api('/api/state');
+    appState = s;
+    renderAll(s);
+  } catch (_) {}
+}
+
+function renderAll(s) {
+  const wsEmpty = document.getElementById('ws-empty');
+  const wsActive = document.getElementById('ws-active');
+  if (s.workspace_root) {
+    wsEmpty.style.display = 'none';
+    wsActive.style.display = 'flex';
+    document.getElementById('ws-name').textContent = s.workspace_name || s.workspace_root;
+    document.getElementById('ws-name').title = s.workspace_root;
+    document.getElementById('subbar-ws').textContent = 'Yerel · ' + (s.workspace_name || 'Açık');
+
+    const fl = document.getElementById('file-list');
+    const html = s.files.map(f => `<div class="file-item${s.active_file===f?' active':''}" onclick="openFile('${escapeJs(f)}')">${escapeHtml(f)}</div>`).join('');
+    if (fl.dataset.h !== html) { fl.innerHTML = html; fl.dataset.h = html; }
+  } else {
+    wsEmpty.style.display = 'block';
+    wsActive.style.display = 'none';
+    document.getElementById('subbar-ws').textContent = 'Yerel · Klasör Seç';
+  }
+
+  document.getElementById('user-avatar').textContent = (s.user.username || 'M')[0].toUpperCase();
+  document.getElementById('user-name').textContent = s.user.username;
+  document.getElementById('user-sub').textContent = s.user.signed_in ? (s.user.email || 'Açık Kaynak') : 'Hesap aç / Giriş yap';
+  document.getElementById('hero-greeting').textContent = s.user.signed_in
+    ? `Sırada ne var, ${s.user.username}?`
+    : 'Sırada ne var?';
+
+  const ed = document.getElementById('code-editor');
+  if (!editorDirty && document.activeElement !== ed && ed.value !== s.editor_content) ed.value = s.editor_content;
+  document.getElementById('active-file-label').textContent = s.active_file || 'Dosya seçilmedi';
+
+  const applyTop = document.getElementById('btn-apply-top');
+  const diffView = document.getElementById('diff-view');
+  if (s.latest_patch) {
+    applyTop.style.display = 'inline-flex';
+    document.getElementById('diff-title').textContent = 'Önerilen Değişiklik · ' + s.latest_patch.target_file;
+    diffView.innerHTML = s.latest_patch.content.split('\n')
+      .map((l, i) => `<div class="diff-add"><span style="opacity:.45;margin-right:10px;">${String(i+1).padStart(3,' ')} +</span>${escapeHtml(l)}</div>`).join('');
+  } else {
+    applyTop.style.display = 'none';
+    document.getElementById('diff-title').textContent = 'Önerilen Değişiklik (Diff)';
+    diffView.innerHTML = '<span style="color:var(--text-muted);">Konsey kod ürettiğinde burada önizleme görünür.</span>';
+  }
+
+  const connected = s.accounts.filter(a => a.state.kind === 'Connected').length;
+  document.getElementById('subs-count-badge').textContent = `${connected}/3`;
+  renderSidebarQuotas(s.quotas || []);
+  if (currentView === 'quota' && (!document.activeElement || !document.activeElement.classList.contains('q-input'))) {
+    renderQuotaPage(s.quotas || []);
+  }
+
+  document.getElementById('council-track').classList.toggle('on', s.council_mode);
+  document.getElementById('btn-edit-roles').style.display = s.council_mode ? 'inline-flex' : 'none';
+  document.getElementById('subbar-effort').textContent = EFFORT_LABELS[s.effort] || 'Orta';
+  document.querySelectorAll('.effort-btn').forEach(b => b.classList.toggle('active', b.dataset.ef === s.effort));
+  if (s.council_mode) {
+    const enabledModels = s.council.filter(c => c.enabled).map(c => c.model);
+    document.getElementById('subbar-models').textContent = enabledModels.slice(0, 2).join(' · ') || 'Konsey';
+  } else {
+    document.getElementById('subbar-models').textContent = s.direct_model;
+  }
+  if (currentView === 'settings') {
+    renderCustomProviders(s.custom_providers || []);
+  }
+
+  renderStepper(s);
+  document.getElementById('phase-label').textContent = s.phase_label;
+  document.getElementById('btn-start').style.display = s.is_running ? 'none' : 'inline-flex';
+  document.getElementById('btn-stop').style.display = s.is_running ? 'inline-flex' : 'none';
+  document.getElementById('council-stage').classList.toggle('centered', s.messages.length === 0);
+
+  const renderKey = `${s.messages.length}|${s.can_approve_plan}|${s.latest_patch ? s.latest_patch.target_file : ''}|${s.phase}|${s.council_mode}`;
+  if (renderKey !== lastRenderKey) {
+    lastRenderKey = renderKey;
+    renderMessages(s);
+  }
+
+  if (!document.activeElement || !document.activeElement.classList.contains('cmd-input')) {
+    renderSubscriptions();
+  }
+  if (!rolesRendered && currentView === 'roles') {
+    renderRolesEditor(s.council);
+  }
+}
+
+function renderStepper(s) {
+  const el = document.getElementById('dynamic-stepper');
+  const statusMap = {};
+  s.accounts.forEach(a => { statusMap[a.vendor] = a.state.kind; });
+
+  if (!s.council_mode) {
+    const custom = s.direct_custom_id && (s.custom_providers || []).find(p => p.id === s.direct_custom_id);
+    const label = custom ? custom.name : (VENDOR_NAMES[s.direct_vendor] || s.direct_vendor);
+    const st = custom ? 'Connected' : statusMap[s.direct_vendor];
+    const dotCls = st === 'Connected' ? 'dot ok' : (st === 'NeedsLogin' ? 'dot warn' : 'dot');
+    el.innerHTML = `<div class="step-pill active-step" style="cursor:pointer;" onclick="toggleModelPopover(event)">
+      <span class="${dotCls}"></span> ${escapeHtml(label)} · ${escapeHtml(s.direct_model)} <span style="opacity:.6;">(${EFFORT_LABELS[s.effort] || 'Orta'})</span>
+    </div>`;
+    return;
+  }
+
+  const enabled = s.council.filter(c => c.enabled);
+  el.innerHTML = enabled.map((step, i) => {
+    const st = statusMap[step.vendor];
+    const dotCls = st === 'Connected' ? 'dot ok' : (st === 'NeedsLogin' ? 'dot warn' : 'dot');
+    const isAct = (step.kind === 'Planner' && (s.phase === 'Consulting' || s.phase === 'AwaitingPlanApproval')) ||
+                  (step.kind === 'Implementer' && s.phase === 'Implementing') ||
+                  (step.kind === 'Auditor' && s.phase === 'Auditing');
+    const arrow = i < enabled.length - 1 ? `<span class="step-arrow">${step.kind === 'Implementer' ? '↔' : '→'}</span>` : '';
+    return `<div class="step-pill${isAct ? ' active-step' : ''}">
+      <span class="${dotCls}"></span> ${escapeHtml(step.model)} <span style="opacity:.55;">(${escapeHtml(step.role_title)})</span>
+    </div>${arrow}`;
+  }).join('');
+}
+
+function renderMessages(s) {
+  const wrap = document.getElementById('council-messages');
+  if (!s.messages.length) { wrap.innerHTML = ''; return; }
+
+  let html = s.messages.map(m => {
+    const tagCls = m.from_vendor || 'User';
+    const isUser = !m.from_vendor && m.from_label === 'Sen';
+    return `<div class="msg-card${isUser ? ' user' : ''}">
+      <div class="msg-head">
+        <span class="agent-tag ${tagCls}">${escapeHtml(m.from_label)}</span>
+        ${m.model ? `<span class="model-tag">${escapeHtml(m.model)}</span>` : ''}
+        <span class="handoff-txt">→ ${escapeHtml(m.to_label)}</span>
+        <div class="msg-meta">
+          ${m.round > 0 ? `<span>Tur ${m.round}</span>` : ''}
+          <span>${escapeHtml(m.timestamp)}</span>
+        </div>
+      </div>
+      ${formatContent(m.content)}
+    </div>`;
+  }).join('');
+
+  if (s.can_approve_plan) {
+    html += `<div class="plan-gate-card">
+      <div>
+        <div style="font-weight:500; color:var(--warn-fg);">Planlama aşaması — diğer ajanlar henüz devreye girmedi</div>
+        <div style="font-size:12.5px; color:var(--text-secondary);">Detay eklemek için yazmaya devam edebilir veya plan hazırsa konseye devredebilirsin.</div>
+      </div>
+      <button class="btn-white" onclick="approvePlan()">Planı Onayla ve Konseye Devret →</button>
+    </div>`;
+  }
+
+  if (s.latest_patch) {
+    html += `<div class="inline-patch">
+      <div>
+        <div style="font-weight:500; color:var(--ok-fg);">Kod değişikliği hazır: ${escapeHtml(s.latest_patch.target_file)}</div>
+        <div style="font-size:12.5px; color:var(--text-secondary);">${escapeHtml(s.latest_patch.summary)}</div>
+      </div>
+      <div style="display:flex; gap:8px;">
+        <button class="btn-ghost" onclick="setView('code')">Diff İncele</button>
+        <button class="btn-white" onclick="applyPatch()">Diske Uygula</button>
+      </div>
+    </div>`;
+  }
+
+  wrap.innerHTML = html;
+  const feed = document.getElementById('council-feed');
+  feed.scrollTop = feed.scrollHeight;
+}
+
+function formatContent(text) {
+  const parts = text.split('```');
+  return parts.map((part, idx) => {
+    if (idx % 2 === 1) {
+      const nl = part.indexOf('\n');
+      const code = nl >= 0 ? part.slice(nl + 1) : part;
+      return `<pre class="msg-code">${escapeHtml(code.trimEnd())}</pre>`;
+    }
+    const clean = part.trim();
+    return clean ? `<div class="msg-body">${escapeHtml(clean)}</div>` : '';
+  }).join('');
+}
+
+function modelOptionsHtml(vendor, currentModel) {
+  const list = MODEL_CATALOG[vendor] || [];
+  const merged = list.includes(currentModel) ? list : [currentModel, ...list];
+  return merged.map(m => `<option value="${escapeHtml(m)}" ${m===currentModel?'selected':''}>${escapeHtml(m)}</option>`).join('');
+}
+
+function renderModelPopover(s) {
+  const title = document.getElementById('popover-title');
+  const roundsSel = document.getElementById('rounds-select');
+  const rows = document.getElementById('popover-rows');
+
+  if (s.council_mode) {
+    title.textContent = 'Konsey Model Seçimi';
+    roundsSel.style.display = 'inline-block';
+    rows.innerHTML = s.council.map((step, idx) => `
+      <div class="pop-row">
+        <label>
+          <span>${escapeHtml(step.role_title)}</span>
+          <span style="color:var(--text-muted);">${escapeHtml(VENDOR_NAMES[step.vendor] || step.vendor)}</span>
+        </label>
+        <select class="mini-select" onchange="quickChangeModel(${idx}, this.value)">
+          ${modelOptionsHtml(step.vendor, step.model)}
+        </select>
+      </div>
+    `).join('');
+  } else {
+    title.textContent = 'Model Seç (Kategorili)';
+    roundsSel.style.display = 'none';
+    const categories = [
+      { vendor: 'Codex', label: 'OpenAI Codex', color: '#7CC0FF' },
+      { vendor: 'ClaudeCode', label: 'Claude Code', color: '#E28B5B' },
+      { vendor: 'AntigravityCli', label: 'Antigravity CLI', color: '#64D9A6' }
+    ];
+    const customCats = (s.custom_providers || []).map(cp => `
+      <div class="cat-group">
+        <div class="cat-title"><span class="dot" style="background:#C09BFF;"></span>${escapeHtml(cp.name)} (API)</div>
+        ${(cp.models || []).map(m => {
+          const sel = s.direct_custom_id === cp.id && s.direct_model === m;
+          return `<button class="cat-item${sel ? ' selected' : ''}" onclick="selectCustomModel('${escapeJs(cp.id)}', '${escapeJs(m)}')">
+            <span>${escapeHtml(m)}</span>
+            ${sel ? '<span style="color:var(--ok-fg);">✓</span>' : ''}
+          </button>`;
+        }).join('')}
+      </div>
+    `).join('');
+
+    rows.innerHTML = categories.map(cat => `
+      <div class="cat-group">
+        <div class="cat-title"><span class="dot" style="background:${cat.color};"></span>${cat.label}</div>
+        ${(MODEL_CATALOG[cat.vendor] || []).map(m => {
+          const sel = !s.direct_custom_id && s.direct_vendor === cat.vendor && s.direct_model === m;
+          return `<button class="cat-item${sel ? ' selected' : ''}" onclick="selectDirectModel('${cat.vendor}', '${escapeJs(m)}')">
+            <span>${escapeHtml(m)}</span>
+            ${sel ? '<span style="color:var(--ok-fg);">✓</span>' : ''}
+          </button>`;
+        }).join('')}
+      </div>
+    `).join('') + customCats + `
+      <div style="border-top:1px solid var(--border); padding-top:8px; display:flex; gap:6px;">
+        <input class="field-input" id="custom-direct-model" style="flex:1; font-size:12px; padding:5px 8px;" placeholder="Özel model ID yaz..." />
+        <button class="btn-ghost" style="padding:4px 8px; font-size:12px;" onclick="applyCustomDirectModel()">Seç</button>
+      </div>
+    `;
+  }
+}
+
+async function setEffort(effort) {
+  if (!appState) return;
+  const r = await api('/api/mode/set', {
+    council_mode: appState.council_mode,
+    effort,
+    direct_vendor: appState.direct_vendor,
+    direct_custom_id: appState.direct_custom_id,
+    direct_model: appState.direct_model
+  });
+  showToast(`Efor: ${EFFORT_LABELS[effort] || effort}`);
+  pollState();
+}
+
+async function selectDirectModel(vendor, model) {
+  const r = await api('/api/mode/set', {
+    council_mode: false,
+    effort: appState ? appState.effort : 'Medium',
+    direct_vendor: vendor,
+    direct_custom_id: null,
+    direct_model: model
+  });
+  showToast(r.message);
+  document.getElementById('model-popover').classList.remove('open');
+  pollState();
+}
+
+async function selectCustomModel(customId, model) {
+  const r = await api('/api/mode/set', {
+    council_mode: false,
+    effort: appState ? appState.effort : 'Medium',
+    direct_vendor: appState ? appState.direct_vendor : 'ClaudeCode',
+    direct_custom_id: customId,
+    direct_model: model
+  });
+  showToast(r.message);
+  document.getElementById('model-popover').classList.remove('open');
+  pollState();
+}
+
+async function applyCustomDirectModel() {
+  const val = (document.getElementById('custom-direct-model').value || '').trim();
+  if (!val || !appState) return;
+  await selectDirectModel(appState.direct_vendor, val);
+}
+
+async function quickChangeModel(idx, newModel) {
+  if (!appState) return;
+  const updated = appState.council.map((s, i) => i === idx ? { ...s, model: newModel } : s);
+  const r = await api('/api/council/update', updated);
+  showToast(`Model güncellendi: ${newModel}`);
+  rolesRendered = false;
+  pollState();
+}
+
+function renderRolesEditor(council) {
+  rolesRendered = true;
+  const container = document.getElementById('roles-editor');
+  const kindLabel = { Planner: '1. Aşama · Danışman / Planlama', Implementer: '2. Aşama · Dağıtım / Kodlama', Auditor: '3. Aşama · Denetim / Onay' };
+  container.innerHTML = council.map((step, idx) => `
+    <div class="role-card">
+      <div class="role-card-top">
+        <label style="display:flex; align-items:center; gap:6px; font-size:12.5px; color:var(--text-secondary); cursor:pointer;">
+          <input type="checkbox" id="role-en-${idx}" ${step.enabled ? 'checked' : ''} />
+          <strong>${kindLabel[step.kind] || step.kind}</strong>
+        </label>
+        <div style="margin-left:auto; display:flex; gap:8px;">
+          <select class="mini-select" id="role-vendor-${idx}" onchange="onRoleVendorChange(${idx}, this.value)">
+            <option value="Codex" ${step.vendor==='Codex'?'selected':''}>OpenAI Codex</option>
+            <option value="ClaudeCode" ${step.vendor==='ClaudeCode'?'selected':''}>Claude Code</option>
+            <option value="AntigravityCli" ${step.vendor==='AntigravityCli'?'selected':''}>Antigravity CLI</option>
+          </select>
+          <select class="mini-select" id="role-model-${idx}">
+            ${modelOptionsHtml(step.vendor, step.model)}
+          </select>
+        </div>
+      </div>
+      <input class="field-input" id="role-title-${idx}" value="${escapeHtml(step.role_title)}" placeholder="Rol başlığı" />
+      <textarea class="field-textarea" id="role-prompt-${idx}" spellcheck="false">${escapeHtml(step.system_prompt)}</textarea>
+    </div>
+  `).join('');
+}
+
+function onRoleVendorChange(idx, vendor) {
+  const modelSel = document.getElementById('role-model-' + idx);
+  const list = MODEL_CATALOG[vendor] || [];
+  modelSel.innerHTML = modelOptionsHtml(vendor, list[0] || '');
+}
+
+async function saveCouncil() {
+  if (!appState) return;
+  const updated = appState.council.map((step, idx) => ({
+    ...step,
+    enabled: document.getElementById('role-en-' + idx).checked,
+    vendor: document.getElementById('role-vendor-' + idx).value,
+    model: document.getElementById('role-model-' + idx).value,
+    role_title: document.getElementById('role-title-' + idx).value.trim() || step.role_title,
+    system_prompt: document.getElementById('role-prompt-' + idx).value.trim() || step.system_prompt
+  }));
+  const r = await api('/api/council/update', updated);
+  showToast(r.message);
+  pollState();
+}
+
+async function resetCouncil() {
+  const r = await api('/api/council/reset', {});
+  showToast(r.message);
+  rolesRendered = false;
+  await pollState();
+  if (appState) renderRolesEditor(appState.council);
+}
+
+function renderSubscriptions() {
+  if (!appState) return;
+  const q = (document.getElementById('sub-search').value || '').toLowerCase();
+  const list = document.getElementById('sub-list');
+
+  const items = appState.accounts.filter(a => {
+    const isOk = a.state.kind === 'Connected';
+    if (subFilter === 'connected' && !isOk) return false;
+    if (subFilter === 'pending' && isOk) return false;
+    if (q && !(a.title.toLowerCase().includes(q) || a.plan_label.toLowerCase().includes(q))) return false;
+    return true;
+  });
+
+  list.innerHTML = items.map(a => {
+    let pillCls = 'neutral', pillTxt = 'Kontrol ediliyor...';
+    if (a.state.kind === 'Connected') { pillCls = 'ok'; pillTxt = `Bağlı · ${a.state.detail.version}`; }
+    else if (a.state.kind === 'NeedsLogin') { pillCls = 'warn'; pillTxt = 'Giriş Gerekli'; }
+    else if (a.state.kind === 'CliNotFound') { pillCls = 'err'; pillTxt = 'Kurulu Değil'; }
+    else if (a.state.kind === 'Error') { pillCls = 'err'; pillTxt = 'Hata'; }
+
+    const notFound = a.state.kind === 'CliNotFound';
+    return `<div class="sub-row">
+      <div class="sub-row-main">
+        <div class="vendor-icon">${VENDOR_SVGS[a.vendor] || ''}</div>
+        <div class="sub-info">
+          <div class="sub-name">${escapeHtml(a.title)}</div>
+          <div class="sub-desc">${escapeHtml(a.plan_label)}</div>
+        </div>
+        <div class="sub-actions">
+          <span class="status-pill ${pillCls}">${escapeHtml(pillTxt)}</span>
+          ${notFound ? `<button class="btn-install" onclick="installSub('${a.vendor}')">Kur</button>` : `<button class="btn-ghost" onclick="pingSub('${a.vendor}')">Test</button>`}
+          <button class="btn-white" onclick="loginSub('${a.vendor}')">Bağla</button>
+        </div>
+      </div>
+      <div class="sub-extra">
+        ${a.last_ping ? `<div style="font-size:12px; color:var(--text-secondary);">${escapeHtml(a.last_ping)}</div>` : ''}
+        <div class="sub-cmd-row">
+          <span>CLI:</span>
+          <input class="cmd-input" id="exec-${a.vendor}" value="${escapeHtml(a.exec_cmd)}" onchange="saveCmds('${a.vendor}')" />
+          <span>Giriş:</span>
+          <input class="cmd-input" id="login-${a.vendor}" value="${escapeHtml(a.login_cmd)}" onchange="saveCmds('${a.vendor}')" />
+        </div>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+async function startPipeline() {
+  const input = document.getElementById('goal-input');
+  const goal = input.value.trim();
+  if (!goal) { showToast('Önce bir mesaj yaz.'); return; }
+  const mode = document.getElementById('mode-select').value;
+  const max_rounds = parseInt(document.getElementById('rounds-select').value, 10) || 3;
+  const council_mode = appState ? appState.council_mode : true;
+  const effort = appState ? appState.effort : 'Medium';
+  const direct_vendor = appState ? appState.direct_vendor : 'ClaudeCode';
+  const direct_custom_id = appState ? appState.direct_custom_id : null;
+  const direct_model = appState ? appState.direct_model : 'claude-opus-5-5';
+  const r = await api('/api/pipeline/start', { goal, mode, council_mode, effort, direct_vendor, direct_custom_id, direct_model, max_rounds });
+  if (r.ok) input.value = '';
+  else showToast(r.message);
+  pollState();
+}
+
+function fillPreset(name, url, models) {
+  document.getElementById('cp-name').value = name;
+  document.getElementById('cp-url').value = url;
+  document.getElementById('cp-models').value = models;
+}
+
+async function addCustomProvider() {
+  const name = document.getElementById('cp-name').value;
+  const base_url = document.getElementById('cp-url').value;
+  const api_key = document.getElementById('cp-key').value;
+  const models_csv = document.getElementById('cp-models').value;
+  const r = await api('/api/custom-providers/add', { name, base_url, api_key, models_csv });
+  showToast(r.message);
+  if (r.ok) {
+    document.getElementById('cp-name').value = '';
+    document.getElementById('cp-url').value = '';
+    document.getElementById('cp-key').value = '';
+    document.getElementById('cp-models').value = '';
+    pollState();
+  }
+}
+
+async function deleteCustomProvider(id) {
+  const r = await api('/api/custom-providers/delete', { id });
+  showToast(r.message);
+  pollState();
+}
+
+async function testCustomProvider(id) {
+  showToast('API bağlantısı test ediliyor...');
+  const r = await api('/api/custom-providers/test', { id });
+  showToast(r.message);
+}
+
+function renderCustomProviders(list) {
+  const el = document.getElementById('custom-providers-list');
+  if (!el) return;
+  if (!list.length) {
+    el.innerHTML = '<div style="color:var(--text-muted); font-size:13px;">Henüz özel API sağlayıcısı eklenmedi.</div>';
+    return;
+  }
+  el.innerHTML = list.map(p => `
+    <div class="sub-row">
+      <div class="sub-row-main">
+        <div class="vendor-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#C09BFF" stroke-width="1.8"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg></div>
+        <div class="sub-info">
+          <div class="sub-name">${escapeHtml(p.name)}</div>
+          <div class="sub-desc">${escapeHtml(p.base_url)} · ${escapeHtml((p.models || []).join(', '))}</div>
+        </div>
+        <div class="sub-actions">
+          <button class="btn-ghost" onclick="testCustomProvider('${escapeJs(p.id)}')">Test</button>
+          <button class="btn-ghost" style="color:var(--err-fg);" onclick="deleteCustomProvider('${escapeJs(p.id)}')">Sil</button>
+        </div>
+      </div>
+    </div>
+  `).join('');
+}
+
+async function approvePlan() {
+  const mode = document.getElementById('mode-select').value;
+  const max_rounds = parseInt(document.getElementById('rounds-select').value, 10) || 3;
+  const r = await api('/api/pipeline/approve', { mode, max_rounds });
+  showToast(r.message);
+  pollState();
+}
+
+async function stopPipeline() { await api('/api/pipeline/stop', {}); showToast('Durduruluyor...'); }
+async function newSession() { await api('/api/pipeline/clear', {}); lastRenderKey = ''; setView('council'); pollState(); }
+async function pickWorkspace() { const r = await api('/api/workspace/pick', {}); showToast(r.message); pollState(); }
+async function closeWorkspace() { const r = await api('/api/workspace/close', {}); showToast(r.message); pollState(); }
+
+function openAccountModal() {
+  if (!appState) return;
+  const signedIn = appState.user.signed_in;
+  document.getElementById('acc-signed-out').style.display = signedIn ? 'none' : 'flex';
+  document.getElementById('acc-signed-in').style.display = signedIn ? 'flex' : 'none';
+  if (signedIn) {
+    document.getElementById('acc-info-name').textContent = appState.user.username;
+    document.getElementById('acc-info-email').textContent = appState.user.email;
+  }
+  document.getElementById('account-modal').classList.add('open');
+}
+function closeAccountModal() { document.getElementById('account-modal').classList.remove('open'); }
+
+async function signInAccount() {
+  const username = document.getElementById('acc-username').value;
+  const email = document.getElementById('acc-email').value;
+  const r = await api('/api/account/signin', { username, email });
+  showToast(r.message);
+  if (r.ok) { closeAccountModal(); pollState(); }
+}
+async function signOutAccount() { const r = await api('/api/account/signout', {}); showToast(r.message); closeAccountModal(); pollState(); }
+async function openFile(rel) {
+  editorDirty = false;
+  const r = await api('/api/file/open', { rel_path: rel });
+  if (r.ok) { setView('code'); pollState(); } else showToast(r.message);
+}
+async function saveCurrentFile() {
+  if (!appState || !appState.active_file) return;
+  const content = document.getElementById('code-editor').value;
+  const r = await api('/api/file/save', { rel_path: appState.active_file, content });
+  editorDirty = false; showToast(r.message);
+}
+async function applyPatch() { const r = await api('/api/patch/apply', {}); showToast(r.message); editorDirty = false; pollState(); }
+async function refreshSubs() { await api('/api/subscriptions/refresh', {}); showToast('CLI abonelikleri taranıyor...'); pollState(); }
+async function loginSub(vendor) { const r = await api('/api/subscriptions/login', { vendor }); showToast(r.message); }
+async function installSub(vendor) { const r = await api('/api/subscriptions/install', { vendor }); showToast(r.message); }
+async function pingSub(vendor) { await api('/api/subscriptions/ping', { vendor }); showToast('Bağlantı test ediliyor...'); pollState(); }
+async function saveCmds(vendor) {
+  const exec_cmd = document.getElementById('exec-' + vendor).value;
+  const login_cmd = document.getElementById('login-' + vendor).value;
+  await api('/api/subscriptions/update', { vendor, exec_cmd, login_cmd });
+  showToast('Komut kaydedildi.');
+}
+
+const VENDOR_COLORS = {
+  Codex: '#7CC0FF',
+  ClaudeCode: '#E28B5B',
+  AntigravityCli: '#64D9A6'
+};
+const VENDOR_SHORT = {
+  Codex: 'Codex',
+  ClaudeCode: 'Claude',
+  AntigravityCli: 'Antigravity'
+};
+
+function renderSidebarQuotas(quotas) {
+  const el = document.getElementById('sidebar-quota-rows');
+  if (!el) return;
+  el.innerHTML = quotas.map(q => {
+    const rem4 = Math.max(0, Math.round(100 - q.window_5h_used_pct));
+    const remW = Math.max(0, Math.round(100 - q.weekly_used_pct));
+    const col = rem4 <= 15 ? '#EB7B84' : (VENDOR_COLORS[q.vendor] || '#64D9A6');
+    return `<div class="sq-row">
+      <span class="sq-name">${escapeHtml(VENDOR_SHORT[q.vendor] || q.title)}</span>
+      <div class="sq-track"><div class="sq-fill" style="width:${rem4}%; background:${col};"></div></div>
+      <span class="sq-pct" style="width:66px;">%${rem4} · %${remW}</span>
+    </div>`;
+  }).join('');
+}
+
+function renderQuotaPage(quotas) {
+  const el = document.getElementById('quota-cards');
+  if (!el) return;
+  el.innerHTML = quotas.map(q => {
+    const col = VENDOR_COLORS[q.vendor] || '#64D9A6';
+    const used5 = Number(q.window_5h_used_pct || 0).toFixed(1);
+    const rem5 = Math.max(0, 100 - Number(q.window_5h_used_pct || 0)).toFixed(0);
+    const usedW = Number(q.weekly_used_pct || 0).toFixed(1);
+    const remW = Math.max(0, 100 - Number(q.weekly_used_pct || 0)).toFixed(0);
+    return `<div class="quota-card">
+      <div style="display:flex; align-items:center; justify-content:space-between; gap:10px;">
+        <div style="display:flex; align-items:center; gap:12px;">
+          <div class="vendor-icon">${VENDOR_SVGS[q.vendor] || ''}</div>
+          <div>
+            <div style="font-size:15px; font-weight:500;">${escapeHtml(q.title)}</div>
+            <div style="font-size:12.5px; color:var(--text-secondary);">${escapeHtml(q.plan_tier)}</div>
+          </div>
+        </div>
+        <span class="status-pill ok">Kalan %${rem5}</span>
+      </div>
+
+      <div class="quota-bar-block">
+        <div class="quota-bar-head">
+          <span>4 Saatlik Pencere (Kalan: %${rem5})</span>
+          <span style="font-family:var(--font-mono);">Kullanım: %${used5}</span>
+        </div>
+        <div class="quota-bar-track"><div class="quota-bar-fill" style="width:${Math.min(100, q.window_5h_used_pct)}%; background:${col};"></div></div>
+      </div>
+
+      <div class="quota-bar-block">
+        <div class="quota-bar-head">
+          <span>Haftalık Kota (Kalan: %${remW})</span>
+          <span style="font-family:var(--font-mono);">Kullanım: %${usedW}</span>
+        </div>
+        <div class="quota-bar-track"><div class="quota-bar-fill" style="width:${Math.min(100, q.weekly_used_pct)}%; background:${col}; opacity:.75;"></div></div>
+      </div>
+
+      <div class="quota-meta-row">
+        <span>Kaynak: <strong style="color:var(--text-primary);">${escapeHtml(q.source || 'Yerel Takip')}</strong></span>
+        <span>İstek: <strong style="color:var(--text-primary);">${q.requests_count}</strong></span>
+        <span>Tahmini Token: <strong style="color:var(--text-primary);">${Number(q.est_tokens).toLocaleString('tr-TR')}</strong></span>
+        <span>Güncelleme: ${escapeHtml(q.last_updated)}</span>
+      </div>
+
+      <div class="quota-cal-row">
+        <span>Kalibre et (Kullanım %):</span>
+        <label>4s <input class="q-input" type="number" min="0" max="100" step="1" id="q5-${q.vendor}" value="${Math.round(q.window_5h_used_pct)}" /></label>
+        <label>Hafta <input class="q-input" type="number" min="0" max="100" step="1" id="qw-${q.vendor}" value="${Math.round(q.weekly_used_pct)}" /></label>
+        <button class="btn-ghost" style="padding:4px 10px;" onclick="calibrateQuota('${q.vendor}')">Kaydet</button>
+        <button class="btn-ghost" style="padding:4px 10px; margin-left:auto;" onclick="resetQuota('${q.vendor}')">Sıfırla</button>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+async function calibrateQuota(vendor) {
+  const w5 = parseFloat(document.getElementById('q5-' + vendor).value) || 0;
+  const ww = parseFloat(document.getElementById('qw-' + vendor).value) || 0;
+  const r = await api('/api/quota/calibrate', {
+    vendor,
+    window_5h_used_pct: w5,
+    weekly_used_pct: ww,
+    plan_tier: null
+  });
+  showToast(r.message);
+  pollState();
+}
+
+async function resetQuota(vendor) {
+  const r = await api('/api/quota/reset', { vendor });
+  showToast(r.message);
+  pollState();
+}
+
+async function syncQuotas() {
+  showToast('Yerel CLI loglarından kotalar taranıyor...');
+  const r = await api('/api/quota/sync', {});
+  showToast(r.message);
+  pollState();
+}
+
+async function fetchCustomModels() {
+  const base_url = document.getElementById('cp-url').value.trim();
+  const api_key = document.getElementById('cp-key').value.trim();
+  const statusEl = document.getElementById('cp-fetch-status');
+  if (!base_url) { showToast('Önce API Base URL gir.'); return; }
+  statusEl.textContent = 'Modeller çekiliyor...';
+  const r = await api('/api/custom-providers/fetch-models', { base_url, api_key });
+  if (r.ok && r.models && r.models.length) {
+    document.getElementById('cp-models').value = r.models.slice(0, 40).join(', ');
+    statusEl.textContent = `${r.models.length} model bulundu` + (r.models.length > 40 ? ' (ilk 40 eklendi)' : '');
+    showToast(r.message);
+  } else {
+    statusEl.textContent = r.message;
+    showToast(r.message);
+  }
+}
+
+function escapeHtml(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+function escapeJs(s) { return String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'"); }
+
+document.getElementById('code-editor').addEventListener('input', () => { editorDirty = true; });
+document.getElementById('goal-input').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); startPipeline(); }
+});
+
+pollState();
+setInterval(pollState, 400);
+</script>
+</body>
+</html>

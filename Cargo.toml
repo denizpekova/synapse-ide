@@ -1,0 +1,18 @@
+[package]
+name = "synapse-ide"
+version = "0.4.0"
+edition = "2024"
+
+[dependencies]
+tao = "0.33"
+wry = "0.51"
+axum = "0.8"
+rfd = "0.15"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "sync", "time", "io-util", "net"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = "0.4"
+
+[build-dependencies]
+winresource = "0.1"
