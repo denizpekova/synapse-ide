@@ -50,7 +50,7 @@ impl SubscriptionVendor {
 
     pub fn default_exec_cmd(self) -> &'static str {
         match self {
-            Self::Codex => "codex exec -",
+            Self::Codex => "codex exec --skip-git-repo-check -",
             Self::ClaudeCode => "claude -p",
             Self::AntigravityCli => "agy -p",
         }

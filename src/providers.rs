@@ -255,6 +255,9 @@ fn build_cli_command(
         && !trimmed.contains(" -m ");
 
     let mut flags = Vec::new();
+    if vendor == SubscriptionVendor::Codex && !trimmed.contains("--skip-git-repo-check") {
+        flags.push("--skip-git-repo-check".to_string());
+    }
     if use_model {
         flags.push(format!("--model {m}"));
     }
