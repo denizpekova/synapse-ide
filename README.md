@@ -1,69 +1,76 @@
-# Synapse IDE
+<div align="center">
 
-An open-source, Rust-powered autonomous multi-agent desktop IDE that unifies official **OpenAI Codex**, **Claude Code**, and **Antigravity CLI** subscriptions — alongside any OpenAI-compatible custom LLM API — in a single native workspace.
+# synapse-ide
 
-## Features
+**Autonomous multi-agent desktop IDE — Codex, Claude Code & Antigravity in one workspace**
 
-- **Autonomous Agent Council (Plan-First Workflow)**
-  - **Advisor & Planner:** Collaborates with you first to clarify requirements and draft an architectural plan. Downstream agents never run until you approve the plan.
-  - **Implementer:** Turns the approved plan into code and surfaces file patches directly in the Diff & Patch view.
-  - **Auditor:** Reviews generated code against the plan and automatically routes revision requests back to the Implementer until approved.
-- **Council Mode Toggle:** Switch effortlessly between multi-agent orchestration and direct single-model chat with categorized model selection.
-- **Customizable Roles, Models & Reasoning Effort:** Assign any subscription CLI to any stage, customize system prompts, pick models, and adjust reasoning effort (`Low`, `Medium`, `High`, `Max`).
-- **Official Subscription CLI Integration:** Uses your existing official CLI OAuth sessions (`codex`, `claude`, `agy`) without requiring separate API keys, with built-in status detection, connection tests, and one-click CLI install triggers.
-- **Custom OpenAI-Compatible Providers:** Add OpenRouter, DeepSeek, Groq, local Ollama, or any OpenAI-compatible `Base URL + API Key` from Settings and auto-fetch available models via `GET /models`.
-- **4-Hour & Weekly Quota Tracking:** Tracks separate 4-hour and weekly usage per provider, syncing from local CLI session logs where available.
-- **Native Rust Performance:** Built with `tokio` + `axum` on the backend and `tao` + `wry` (WebView2) for a lightweight native desktop experience.
+Unify your official CLI subscriptions and OpenAI-compatible LLM APIs inside a fast, open-source Rust desktop app.
 
-## Download
+[![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg?style=flat-square)](CONTRIBUTING.md)
+[![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg?style=flat-square)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/denizpekova/synapse-ide?style=flat-square&color=8b73ff)](https://github.com/denizpekova/synapse-ide/releases)
 
-Pre-built installers for **Windows** (`.exe` Setup & `.zip`), **macOS** (Apple Silicon & Intel `.dmg`), and **Linux** (`.deb` & `.tar.gz`) are published on the [Releases](https://github.com/denizpekova/synapse-ide/releases) page.
+</div>
 
-## Getting Started
+## Why
 
-### Prerequisites
+Developers with official **OpenAI Codex**, **Claude Code**, and **Antigravity CLI** subscriptions constantly bounce between separate terminals, copy-pasting plans from one model, code from another, and review feedback from a third.
 
-- [Rust](https://rustup.rs/) (edition 2024 / 1.85+)
-- Windows 10 or 11 (WebView2 runtime included)
-- Optional official CLIs: `codex`, `claude`, `agy`
+**synapse-ide** brings all three into a single native Rust workspace: an Advisor plans with you first, and only after your approval does the autonomous council hand off between Implementer and Auditor until the diff is clean — or switch off Council Mode anytime for direct single-model streaming chat.
 
-### Run from Source
+## What you get out of the box
+
+| Part | What it already does |
+| --- | --- |
+| [`src/orchestrator.rs`](src/orchestrator.rs) | Plan-first consultation gate, approval handoff, autonomous Implementer ↔ Auditor revision loop, and single-model direct chat mode |
+| [`src/providers.rs`](src/providers.rs) | Direct binary execution (no shell wrapper), live NDJSON/JSONL token streaming (`--json`, `stream-json`), reasoning effort control, and OpenAI-compatible HTTP client (`GET /models` + `/chat/completions`) |
+| [`src/subscriptions.rs`](src/subscriptions.rs) | Official CLI detection (`codex`, `claude`, `agy`), Windows/macOS/Linux PATH resolution, official OAuth login/logout launchers, and one-click CLI install triggers |
+| [`src/quota.rs`](src/quota.rs) | 4-hour and weekly quota tracking per vendor with live Codex CLI rollout log sync and direct links to official provider usage dashboards |
+| [`src/checkpoint.rs`](src/checkpoint.rs) | Local patch checkpoints so applied file edits can be inspected and reverted safely |
+| [`src/updater.rs`](src/updater.rs) | Automatic GitHub Releases update checker and one-click silent installer upgrade with auto-relaunch |
+| [`ui/index.html`](ui/index.html) | Embedded WebView2 / WKWebView / WebKitGTK desktop UI with adaptive themes, split Code & Diff view, live streaming Markdown + tables, copy buttons, and persisted chat history |
+
+## Quick start
+
+Pre-built installers for **Windows** (`.exe` Setup & `.zip`), **macOS** (Apple Silicon & Intel `.dmg`), and **Linux** (`.deb` & `.tar.gz`) are published on [Releases](https://github.com/denizpekova/synapse-ide/releases).
+
+To build and run from source (requires Rust 1.85+):
 
 ```bash
-git clone https://github.com/denizpekova/synapse-ide.git
-cd synapse-ide
-cargo run
+git clone https://github.com/denizpekova/synapse-ide.git && cd synapse-ide
+cargo check            # verify toolchain and dependencies
+cargo run              # launch the native desktop IDE
+cargo build --release  # build optimized executable
 ```
 
-### Release Build
+Start with [CONTRIBUTING.md](CONTRIBUTING.md) if you want to submit a feature or fix.
 
-```bash
-cargo build --release
-```
+## Repository map
 
-The compiled executable will be located at `target/release/synapse-ide.exe`.
+| Path | What it is |
+| --- | --- |
+| [`src/main.rs`](src/main.rs) | Native window (`tao`), WebView host (`wry`), custom frame IPC, and taskbar icon setup |
+| [`src/server.rs`](src/server.rs) | Local Axum HTTP API bridging the UI to workspace files, history, council, quotas, and updates |
+| [`src/orchestrator.rs`](src/orchestrator.rs) | Planning gate and autonomous multi-agent revision engine |
+| [`src/providers.rs`](src/providers.rs) | Direct CLI streaming runner (`codex`, `claude`, `agy`) and custom API client |
+| [`src/subscriptions.rs`](src/subscriptions.rs) | Binary discovery, official auth status checks, login/logout, and installer launchers |
+| [`src/protocol.rs`](src/protocol.rs) | Shared types for council roles, effort levels, messages, streaming deltas, and sessions |
+| [`src/quota.rs`](src/quota.rs) | Per-vendor 4-hour and weekly quota state |
+| [`src/checkpoint.rs`](src/checkpoint.rs) | File backup and rollback checkpoints for applied patches |
+| [`src/updater.rs`](src/updater.rs) | GitHub Releases self-updater |
+| [`src/icon.rs`](src/icon.rs) | Procedural Synapse orbital rings icon renderer |
+| [`ui/index.html`](ui/index.html) | Embedded single-file desktop interface |
+| [`installer/windows/`](installer/windows/synapse-setup.iss) | Inno Setup script for the Windows installer |
+| [`.github/workflows/release.yml`](.github/workflows/release.yml) | Automated cross-platform CI/CD release pipeline |
 
-## Project Structure
+## Security
 
-```text
-synapse-ide/
-├── build.rs              # Generates Windows .ico and embeds executable icon resource
-├── src/
-│   ├── main.rs           # Native desktop window (tao) and WebView2 host (wry)
-│   ├── server.rs         # Local Axum HTTP API and state management
-│   ├── orchestrator.rs   # Interactive planning gate and autonomous revision loop
-│   ├── providers.rs      # Official CLI runner and OpenAI-compatible HTTP client
-│   ├── subscriptions.rs  # CLI detection, OAuth login, and installer launcher
-│   ├── quota.rs          # 4-hour and weekly quota tracker with local log sync
-│   └── protocol.rs       # Council roles, effort levels, and message types
-└── ui/
-    └── index.html        # Embedded desktop UI
-```
+Synapse IDE delegates authentication exclusively to official CLIs (`codex login`, `claude auth login`, `agy login`). It never scrapes browser cookies, never extracts private session tokens, and spawns resolved binaries directly without shell interpolation. Report vulnerabilities through the [Security Policy](SECURITY.md).
 
 ## Contributing
 
-Issues and pull requests are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines, rules, and the pull request workflow before submitting changes.
+Issues and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) and our [Code of Conduct](CODE_OF_CONDUCT.md) before opening a PR.
 
 ## License
 
-Licensed under the [GNU General Public License v3.0](LICENSE).
+[GNU General Public License v3.0](LICENSE).
