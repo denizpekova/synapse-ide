@@ -117,16 +117,48 @@ impl SubscriptionAccount {
     }
 }
 
+pub fn enriched_path() -> String {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    if let Some(home) = user_home_dir() {
+        dirs.push(home.join(".local").join("bin"));
+        dirs.push(home.join(".cargo").join("bin"));
+    }
+    if let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
+        dirs.push(local.join("Programs").join("OpenAI").join("Codex").join("bin"));
+        dirs.push(local.join("agy").join("bin"));
+    }
+    if let Some(roaming) = std::env::var_os("APPDATA").map(PathBuf::from) {
+        dirs.push(roaming.join("npm"));
+    }
+    let sep = if cfg!(target_os = "windows") { ";" } else { ":" };
+    let existing = std::env::var("PATH").unwrap_or_default();
+    let mut parts: Vec<String> = dirs
+        .into_iter()
+        .filter(|p| p.is_dir())
+        .map(|p| p.display().to_string())
+        .collect();
+    if !existing.is_empty() {
+        parts.push(existing);
+    }
+    parts.join(sep)
+}
+
 pub async fn check_subscription_status(vendor: SubscriptionVendor) -> ConnectionState {
     let bin = vendor.binary_name();
 
     let output = if cfg!(target_os = "windows") {
-        Command::new("cmd")
-            .args(["/C", bin, "--version"])
+        let mut c = Command::new("cmd");
+        c.args(["/C", bin, "--version"])
+            .env("PATH", enriched_path());
+        #[cfg(target_os = "windows")]
+        c.creation_flags(0x08000000);
+        c.output().await
+    } else {
+        Command::new(bin)
+            .arg("--version")
+            .env("PATH", enriched_path())
             .output()
             .await
-    } else {
-        Command::new(bin).arg("--version").output().await
     };
 
     match output {
@@ -166,10 +198,18 @@ async fn check_official_auth_status(vendor: SubscriptionVendor) -> Option<String
     };
 
     let out = if cfg!(target_os = "windows") {
-        Command::new("cmd").args(["/C", cmd_str]).output().await
+        let mut c = Command::new("cmd");
+        c.args(["/C", cmd_str]).env("PATH", enriched_path());
+        #[cfg(target_os = "windows")]
+        c.creation_flags(0x08000000);
+        c.output().await
     } else {
         let parts: Vec<&str> = cmd_str.split_whitespace().collect();
-        Command::new(parts[0]).args(&parts[1..]).output().await
+        Command::new(parts[0])
+            .args(&parts[1..])
+            .env("PATH", enriched_path())
+            .output()
+            .await
     }
     .ok()?;
 
@@ -244,12 +284,15 @@ pub async fn test_connection_ping(
     let prompt = "Sadece tek kelimeyle yanıt ver: OK";
 
     let spawn_res = if cfg!(target_os = "windows") {
-        Command::new("cmd")
-            .args(["/C", exec_cmd])
+        let mut c = Command::new("cmd");
+        c.args(["/C", exec_cmd])
+            .env("PATH", enriched_path())
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .spawn()
+            .stderr(std::process::Stdio::piped());
+        #[cfg(target_os = "windows")]
+        c.creation_flags(0x08000000);
+        c.spawn()
     } else {
         let parts: Vec<&str> = exec_cmd.split_whitespace().collect();
         let Some((prog, args)) = parts.split_first() else {
@@ -257,6 +300,7 @@ pub async fn test_connection_ping(
         };
         Command::new(prog)
             .args(args)
+            .env("PATH", enriched_path())
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())

@@ -1,5 +1,5 @@
 use crate::protocol::{CustomLlmProvider, EffortLevel, ProviderMode, RunConfig, StepKind};
-use crate::subscriptions::SubscriptionVendor;
+use crate::subscriptions::{enriched_path, SubscriptionVendor};
 use serde_json::json;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -304,7 +304,9 @@ async fn run_official_cli(
 
     let mut cmd = if cfg!(target_os = "windows") {
         let mut c = Command::new("cmd");
-        c.args(["/C", trimmed]);
+        c.args(["/C", trimmed]).env("PATH", enriched_path());
+        #[cfg(target_os = "windows")]
+        c.creation_flags(0x08000000);
         c
     } else {
         let parts: Vec<&str> = trimmed.split_whitespace().collect();
@@ -312,7 +314,7 @@ async fn run_official_cli(
             .split_first()
             .ok_or_else(|| "CLI komutu boş.".to_string())?;
         let mut c = Command::new(program);
-        c.args(args);
+        c.args(args).env("PATH", enriched_path());
         c
     };
 

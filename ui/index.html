@@ -1863,9 +1863,28 @@ async function saveCurrentFile() {
 }
 async function applyPatch() { const r = await api('/api/patch/apply', {}); showToast(r.message); editorDirty = false; pollState(); }
 async function refreshSubs() { await api('/api/subscriptions/refresh', {}); showToast('CLI abonelikleri taranıyor...'); pollState(); }
-async function loginSub(vendor) { const r = await api('/api/subscriptions/login', { vendor }); showToast(r.message); }
-async function logoutSub(vendor) { const r = await api('/api/subscriptions/logout', { vendor }); showToast(r.message); }
-async function installSub(vendor) { const r = await api('/api/subscriptions/install', { vendor }); showToast(r.message); }
+let awaitingSubRefresh = false;
+async function loginSub(vendor) {
+  awaitingSubRefresh = true;
+  const r = await api('/api/subscriptions/login', { vendor });
+  showToast(r.message);
+}
+async function logoutSub(vendor) {
+  awaitingSubRefresh = true;
+  const r = await api('/api/subscriptions/logout', { vendor });
+  showToast(r.message);
+}
+async function installSub(vendor) {
+  awaitingSubRefresh = true;
+  const r = await api('/api/subscriptions/install', { vendor });
+  showToast(r.message);
+}
+window.addEventListener('focus', () => {
+  if (awaitingSubRefresh) {
+    awaitingSubRefresh = false;
+    refreshSubs();
+  }
+});
 async function pingSub(vendor) { await api('/api/subscriptions/ping', { vendor }); showToast('Bağlantı test ediliyor...'); pollState(); }
 async function saveCmds(vendor) {
   const exec_cmd = document.getElementById('exec-' + vendor).value;
