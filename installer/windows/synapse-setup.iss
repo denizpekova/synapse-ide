@@ -35,3 +35,4 @@ Name: "{autodesktop}\Synapse IDE"; Filename: "{app}\synapse-ide.exe"; IconFilena
 
 [Run]
 Filename: "{app}\synapse-ide.exe"; Description: "{cm:LaunchProgram,Synapse IDE}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\synapse-ide.exe"; Flags: nowait skipifnotsilent
