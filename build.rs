@@ -8,6 +8,7 @@ use std::fs;
 use std::path::Path;
 
 fn main() {
+    println!("cargo:rerun-if-changed=src/icon.rs");
     #[cfg(target_os = "windows")]
     {
         println!("cargo:rustc-link-lib=advapi32");

@@ -16,6 +16,8 @@ use tao::{
     event_loop::{ControlFlow, EventLoopBuilder},
     window::{Icon, ResizeDirection, Theme, WindowBuilder},
 };
+#[cfg(windows)]
+use tao::platform::windows::WindowBuilderExtWindows;
 use wry::WebViewBuilder;
 
 fn main() -> wry::Result<()> {
@@ -31,13 +33,18 @@ fn main() -> wry::Result<()> {
     let event_loop = EventLoopBuilder::<String>::with_user_event().build();
     let app_icon = Icon::from_rgba(icon::render_synapse_rgba(64), 64, 64).ok();
 
-    let window = WindowBuilder::new()
+    let mut wb = WindowBuilder::new()
         .with_title("Synapse — Açık Kaynak Otonom IDE")
         .with_inner_size(LogicalSize::new(1420.0, 880.0))
         .with_min_inner_size(LogicalSize::new(980.0, 640.0))
         .with_decorations(!cfg!(windows))
         .with_theme(Some(Theme::Dark))
-        .with_window_icon(app_icon)
+        .with_window_icon(app_icon.clone());
+    #[cfg(windows)]
+    {
+        wb = wb.with_taskbar_icon(app_icon);
+    }
+    let window = wb
         .build(&event_loop)
         .expect("Pencere oluşturulamadı");
 

@@ -1,4 +1,3 @@
-// The window and Windows executable share the same two orbital rings.
 pub fn render_synapse_rgba(size: usize) -> Vec<u8> {
     let mut pixels = Vec::with_capacity(size * size * 4);
     let scale = size as f32 / 36.0;
