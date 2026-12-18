@@ -58,7 +58,7 @@ synapse-ide/
 
 ## Contributing
 
-Issues and pull requests are welcome. For major changes, please open an issue first to discuss what you would like to change.
+Issues and pull requests are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines, rules, and the pull request workflow before submitting changes.
 
 ## License
 
