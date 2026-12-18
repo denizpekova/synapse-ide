@@ -221,9 +221,24 @@ pub struct ChatSessionSummary {
     pub message_count: usize,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StreamingReply {
+    pub from_label: String,
+    pub from_vendor: Option<SubscriptionVendor>,
+    pub model: Option<String>,
+    pub content: String,
+}
+
 #[derive(Debug, Clone)]
 pub enum OrchestratorEvent {
     PhaseChanged(PipelinePhase),
+    StreamStart {
+        from_label: String,
+        from_vendor: Option<SubscriptionVendor>,
+        model: Option<String>,
+    },
+    StreamChunk(String),
+    StreamClear,
     Message(AgentMessage),
     PatchReady(ProposedPatch),
     PlanDraftUpdated(String),

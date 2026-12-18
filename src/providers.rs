@@ -1,10 +1,12 @@
-use crate::protocol::{CustomLlmProvider, EffortLevel, ProviderMode, RunConfig, StepKind};
-use crate::subscriptions::{enriched_path, SubscriptionVendor};
+use crate::protocol::{
+    CustomLlmProvider, EffortLevel, OrchestratorEvent, ProviderMode, RunConfig, StepKind,
+};
+use crate::subscriptions::{build_direct_command, SubscriptionVendor};
 use serde_json::json;
 use std::path::Path;
 use std::time::{Duration, Instant};
-use tokio::io::AsyncWriteExt;
-use tokio::process::Command;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::sync::mpsc;
 
 pub async fn invoke_custom_api(
     provider: &CustomLlmProvider,
@@ -171,6 +173,7 @@ pub async fn invoke_direct(
     model: &str,
     user_prompt: &str,
     cfg: &RunConfig,
+    stream_tx: &mpsc::UnboundedSender<OrchestratorEvent>,
 ) -> Result<String, String> {
     let sys = "Kullanıcının mesajına doğrudan, net ve yardımcı şekilde yanıt ver. Kod yazman istenirse temiz ve çalışır kod üret.";
     match cfg.mode {
@@ -198,12 +201,15 @@ pub async fn invoke_direct(
                 .get(&vendor)
                 .map(String::as_str)
                 .unwrap_or_else(|| vendor.default_exec_cmd());
-            let final_cmd = build_cli_command(vendor, base_cmd, model, cfg.effort);
-            run_official_cli(
-                &final_cmd,
+            let (program, args) = build_cli_args(vendor, base_cmd, model, cfg.effort);
+            run_official_cli_streaming(
+                vendor,
+                &program,
+                &args,
                 sys,
                 user_prompt,
                 cfg.workspace_root.as_deref(),
+                stream_tx,
             )
             .await
         }
@@ -218,6 +224,7 @@ pub async fn invoke_step(
     user_prompt: &str,
     round: u32,
     cfg: &RunConfig,
+    stream_tx: &mpsc::UnboundedSender<OrchestratorEvent>,
 ) -> Result<String, String> {
     match cfg.mode {
         ProviderMode::DemoSimulation => {
@@ -229,137 +236,314 @@ pub async fn invoke_step(
                 .get(&vendor)
                 .map(String::as_str)
                 .unwrap_or_else(|| vendor.default_exec_cmd());
-            let final_cmd = build_cli_command(vendor, base_cmd, model, cfg.effort);
-            run_official_cli(
-                &final_cmd,
+            let (program, args) = build_cli_args(vendor, base_cmd, model, cfg.effort);
+            run_official_cli_streaming(
+                vendor,
+                &program,
+                &args,
                 system_prompt,
                 user_prompt,
                 cfg.workspace_root.as_deref(),
+                stream_tx,
             )
             .await
         }
     }
 }
 
-fn build_cli_command(
+fn build_cli_args(
     vendor: SubscriptionVendor,
     base_cmd: &str,
     model: &str,
     effort: EffortLevel,
-) -> String {
-    let trimmed = base_cmd.trim();
-    let m = model.trim();
-    let use_model = !m.is_empty()
-        && !m.eq_ignore_ascii_case("default")
-        && !trimmed.contains("--model")
-        && !trimmed.contains(" -m ");
+) -> (String, Vec<String>) {
+    let tokens: Vec<String> = base_cmd
+        .split_whitespace()
+        .map(ToString::to_string)
+        .collect();
+    let Some((prog, rest)) = tokens.split_first() else {
+        return (vendor.binary_name().to_string(), Vec::new());
+    };
+    let mut args: Vec<String> = rest.to_vec();
+    let has_flag = |list: &[String], f: &str| {
+        list.iter()
+            .any(|a| a == f || a.starts_with(&format!("{f}=")))
+    };
 
-    let mut flags = Vec::new();
-    if vendor == SubscriptionVendor::Codex && !trimmed.contains("--skip-git-repo-check") {
-        flags.push("--skip-git-repo-check".to_string());
-    }
-    if use_model {
-        flags.push(format!("--model {m}"));
-    }
-    if vendor == SubscriptionVendor::AntigravityCli && !trimmed.contains("--effort") {
-        flags.push(format!("--effort {}", effort.as_flag()));
-    }
-
-    if flags.is_empty() {
-        return trimmed.to_string();
-    }
-    let flag_str = flags.join(" ");
-
-    match vendor {
+    let trailing_token = match vendor {
         SubscriptionVendor::Codex => {
-            if let Some(prefix) = trimmed.strip_suffix(" -") {
-                format!("{prefix} {flag_str} -")
+            if args.last().map(String::as_str) == Some("-") {
+                args.pop()
             } else {
-                format!("{trimmed} {flag_str}")
+                None
             }
         }
         SubscriptionVendor::ClaudeCode | SubscriptionVendor::AntigravityCli => {
-            if let Some(prefix) = trimmed.strip_suffix(" -p") {
-                format!("{prefix} {flag_str} -p")
-            } else if let Some(prefix) = trimmed.strip_suffix(" --print") {
-                format!("{prefix} {flag_str} --print")
+            if matches!(args.last().map(String::as_str), Some("-p" | "--print")) {
+                args.pop()
             } else {
-                format!("{trimmed} {flag_str}")
+                None
+            }
+        }
+    };
+
+    let m = model.trim();
+    if !m.is_empty()
+        && !m.eq_ignore_ascii_case("default")
+        && !has_flag(&args, "--model")
+        && !has_flag(&args, "-m")
+    {
+        args.push("--model".to_string());
+        args.push(m.to_string());
+    }
+
+    match vendor {
+        SubscriptionVendor::Codex => {
+            if !has_flag(&args, "--skip-git-repo-check") {
+                args.push("--skip-git-repo-check".to_string());
+            }
+            if !has_flag(&args, "--json") && !has_flag(&args, "-j") {
+                args.push("--json".to_string());
+            }
+        }
+        SubscriptionVendor::ClaudeCode => {
+            if !has_flag(&args, "--output-format") {
+                args.push("--output-format".to_string());
+                args.push("stream-json".to_string());
+            }
+            if !has_flag(&args, "--verbose") {
+                args.push("--verbose".to_string());
+            }
+            if !has_flag(&args, "--include-partial-messages") {
+                args.push("--include-partial-messages".to_string());
+            }
+        }
+        SubscriptionVendor::AntigravityCli => {
+            if !has_flag(&args, "--effort") {
+                args.push("--effort".to_string());
+                args.push(effort.as_flag().to_string());
+            }
+            if !has_flag(&args, "--output-format") {
+                args.push("--output-format".to_string());
+                args.push("stream-json".to_string());
             }
         }
     }
+
+    if let Some(tail) = trailing_token {
+        args.push(tail);
+    }
+
+    (prog.clone(), args)
 }
 
-async fn run_official_cli(
-    cmd_template: &str,
+async fn run_official_cli_streaming(
+    vendor: SubscriptionVendor,
+    program: &str,
+    args: &[String],
     system_prompt: &str,
     user_prompt: &str,
     workspace: Option<&Path>,
+    stream_tx: &mpsc::UnboundedSender<OrchestratorEvent>,
 ) -> Result<String, String> {
-    let trimmed = cmd_template.trim();
-    if trimmed.is_empty() {
-        return Err("CLI komutu boş.".to_string());
-    }
-
+    let display_cmd = format!("{program} {}", args.join(" "));
     let full_prompt = format!(
         "=== SYSTEM ROLE ===\n{system_prompt}\n\n=== TASK / CONTEXT ===\n{user_prompt}\n"
     );
 
-    let mut cmd = if cfg!(target_os = "windows") {
-        let mut c = Command::new("cmd");
-        c.args(["/C", trimmed]).env("PATH", enriched_path());
-        #[cfg(target_os = "windows")]
-        c.creation_flags(0x08000000);
-        c
-    } else {
-        let parts: Vec<&str> = trimmed.split_whitespace().collect();
-        let (program, args) = parts
-            .split_first()
-            .ok_or_else(|| "CLI komutu boş.".to_string())?;
-        let mut c = Command::new(program);
-        c.args(args).env("PATH", enriched_path());
-        c
-    };
-
+    let mut cmd = build_direct_command(program, args);
     if let Some(ws) = workspace {
         cmd.current_dir(ws);
     }
-
     cmd.stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
 
     let mut child = cmd
         .spawn()
-        .map_err(|e| format!("'{trimmed}' başlatılamadı (Abonelikler'den kur/bağla): {e}"))?;
+        .map_err(|e| format!("'{display_cmd}' başlatılamadı (Abonelikler'den kur/bağla): {e}"))?;
 
     if let Some(mut stdin) = child.stdin.take() {
         stdin
             .write_all(full_prompt.as_bytes())
             .await
-            .map_err(|e| format!("stdin yazma hatası ({trimmed}): {e}"))?;
+            .map_err(|e| format!("stdin yazma hatası ({display_cmd}): {e}"))?;
         drop(stdin);
     }
 
-    let output = child
-        .wait_with_output()
-        .await
-        .map_err(|e| format!("CLI yürütme hatası ({trimmed}): {e}"))?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "stdout açılamadı.".to_string())?;
+    let mut stderr = child.stderr.take();
 
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
+    let stderr_handle = tokio::spawn(async move {
+        let mut buf = Vec::new();
+        if let Some(ref mut s) = stderr {
+            let _ = s.read_to_end(&mut buf).await;
+        }
+        String::from_utf8_lossy(&buf).trim().to_string()
+    });
+
+    let mut reader = BufReader::new(stdout).lines();
+    let mut streamed_text = String::new();
+    let mut fallback_text = String::new();
+    let mut saw_delta = false;
+
+    while let Ok(Some(line)) = reader.next_line().await {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+
+        if let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) {
+            if let Some(delta) = extract_stream_delta(vendor, &val) {
+                saw_delta = true;
+                streamed_text.push_str(&delta);
+                let _ = stream_tx.send(OrchestratorEvent::StreamChunk(delta));
+            } else if let Some(full) = extract_final_message(vendor, &val) {
+                if !saw_delta {
+                    if !fallback_text.is_empty() {
+                        fallback_text.push('\n');
+                    }
+                    fallback_text.push_str(&full);
+                    let _ = stream_tx.send(OrchestratorEvent::StreamChunk(full));
+                }
+            }
+        } else {
+            if !streamed_text.is_empty() {
+                streamed_text.push('\n');
+                let _ = stream_tx.send(OrchestratorEvent::StreamChunk("\n".to_string()));
+            }
+            streamed_text.push_str(&line);
+            let _ = stream_tx.send(OrchestratorEvent::StreamChunk(line));
+            saw_delta = true;
+        }
+    }
+
+    let status = child
+        .wait()
+        .await
+        .map_err(|e| format!("CLI yürütme hatası ({display_cmd}): {e}"))?;
+    let stderr_text = stderr_handle.await.unwrap_or_default();
+
+    let final_output = if !streamed_text.trim().is_empty() {
+        streamed_text.trim().to_string()
+    } else {
+        fallback_text.trim().to_string()
+    };
+
+    if !status.success() {
+        let detail = if !stderr_text.is_empty() {
+            stderr_text
+        } else {
+            final_output
+        };
         return Err(format!(
-            "'{trimmed}' hata kodu ile çıktı ({:?}): {}",
-            output.status.code(),
-            stderr.trim()
+            "'{display_cmd}' hata kodu ile çıktı ({:?}): {}",
+            status.code(),
+            detail.trim()
         ));
     }
 
-    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    if stdout.is_empty() {
-        return Err(format!("'{trimmed}' boş yanıt döndürdü."));
+    if final_output.is_empty() {
+        return Err(format!("'{display_cmd}' boş yanıt döndürdü."));
     }
-    Ok(stdout)
+    Ok(final_output)
+}
+
+fn extract_stream_delta(vendor: SubscriptionVendor, v: &serde_json::Value) -> Option<String> {
+    if let Some(t) = v
+        .pointer("/event/delta/text")
+        .and_then(|x| x.as_str())
+        .filter(|s| !s.is_empty())
+    {
+        return Some(t.to_string());
+    }
+    if let Some(t) = v
+        .pointer("/delta/text")
+        .and_then(|x| x.as_str())
+        .filter(|s| !s.is_empty())
+    {
+        return Some(t.to_string());
+    }
+    if let Some(t) = v
+        .get("delta")
+        .and_then(|x| x.as_str())
+        .filter(|s| !s.is_empty())
+    {
+        return Some(t.to_string());
+    }
+    if vendor == SubscriptionVendor::AntigravityCli {
+        if v.get("type").and_then(|x| x.as_str()) == Some("text") {
+            if let Some(t) = v
+                .get("text")
+                .or_else(|| v.get("content"))
+                .and_then(|x| x.as_str())
+                .filter(|s| !s.is_empty())
+            {
+                return Some(t.to_string());
+            }
+        }
+    }
+    None
+}
+
+fn extract_final_message(vendor: SubscriptionVendor, v: &serde_json::Value) -> Option<String> {
+    let ev_type = v.get("type").and_then(|x| x.as_str()).unwrap_or("");
+
+    if vendor == SubscriptionVendor::Codex {
+        if ev_type == "item.completed" || ev_type == "item.updated" {
+            let item = v.get("item")?;
+            let item_type = item.get("type").and_then(|x| x.as_str()).unwrap_or("");
+            if item_type == "agent_message" || item_type == "message" {
+                if let Some(t) = item.get("text").and_then(|x| x.as_str()) {
+                    if !t.trim().is_empty() {
+                        return Some(t.to_string());
+                    }
+                }
+                if let Some(arr) = item.get("content").and_then(|x| x.as_array()) {
+                    let joined: String = arr
+                        .iter()
+                        .filter_map(|c| c.get("text").and_then(|x| x.as_str()))
+                        .collect::<Vec<_>>()
+                        .join("");
+                    if !joined.trim().is_empty() {
+                        return Some(joined);
+                    }
+                }
+            }
+        }
+    }
+
+    if ev_type == "assistant" {
+        if let Some(arr) = v.pointer("/message/content").and_then(|x| x.as_array()) {
+            let joined: String = arr
+                .iter()
+                .filter_map(|c| {
+                    if c.get("type").and_then(|t| t.as_str()) == Some("text") {
+                        c.get("text").and_then(|x| x.as_str())
+                    } else {
+                        None
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("");
+            if !joined.trim().is_empty() {
+                return Some(joined);
+            }
+        }
+    }
+
+    if ev_type == "result" {
+        if let Some(r) = v.get("result").and_then(|x| x.as_str()) {
+            if !r.trim().is_empty() {
+                return Some(r.to_string());
+            }
+        }
+    }
+
+    None
 }
 
 async fn simulate_step(

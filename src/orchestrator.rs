@@ -63,8 +63,14 @@ pub async fn run_single_model_turn(
         )
         .await
     } else {
-        invoke_direct(vendor, &model, &prompt, &cfg).await
+        let _ = tx.send(OrchestratorEvent::StreamStart {
+            from_label: vendor.title().to_string(),
+            from_vendor: Some(vendor),
+            model: Some(model.clone()),
+        });
+        invoke_direct(vendor, &model, &prompt, &cfg, &tx).await
     };
+    let _ = tx.send(OrchestratorEvent::StreamClear);
 
     match result {
         Ok(out) => {
@@ -158,7 +164,13 @@ pub async fn run_planner_turn(
         Kullanıcının Yeni Mesajı:\n{user_message}"
     );
 
-    match invoke_step(
+    let _ = tx.send(OrchestratorEvent::StreamStart {
+        from_label: format!("{} · {}", step.vendor.title(), step.role_title),
+        from_vendor: Some(step.vendor),
+        model: Some(step.model.clone()),
+    });
+
+    let planner_res = invoke_step(
         step.vendor,
         &step.model,
         StepKind::Planner,
@@ -166,9 +178,12 @@ pub async fn run_planner_turn(
         &prompt,
         turn_number,
         &cfg,
+        &tx,
     )
-    .await
-    {
+    .await;
+    let _ = tx.send(OrchestratorEvent::StreamClear);
+
+    match planner_res {
         Ok(out) => {
             let _ = tx.send(OrchestratorEvent::PlanDraftUpdated(out.clone()));
             let _ = tx.send(OrchestratorEvent::Message(AgentMessage::new(
@@ -258,7 +273,13 @@ pub async fn run_approved_council(
             ),
         };
 
-        let implementation = match invoke_step(
+        let _ = tx.send(OrchestratorEvent::StreamStart {
+            from_label: format!("{} · {}", impl_step.vendor.title(), impl_step.role_title),
+            from_vendor: Some(impl_step.vendor),
+            model: Some(impl_step.model.clone()),
+        });
+
+        let impl_res = invoke_step(
             impl_step.vendor,
             &impl_step.model,
             StepKind::Implementer,
@@ -266,9 +287,12 @@ pub async fn run_approved_council(
             &impl_prompt,
             round,
             &cfg,
+            &tx,
         )
-        .await
-        {
+        .await;
+        let _ = tx.send(OrchestratorEvent::StreamClear);
+
+        let implementation = match impl_res {
             Ok(out) => out,
             Err(err) => {
                 let _ = tx.send(OrchestratorEvent::Error(format!(
@@ -322,7 +346,13 @@ pub async fn run_approved_council(
             Kodu denetle. İlk satırda mutlaka `VERDICT: APPROVED` veya `VERDICT: REVISE` belirt."
         );
 
-        let audit = match invoke_step(
+        let _ = tx.send(OrchestratorEvent::StreamStart {
+            from_label: format!("{} · {}", audit_step.vendor.title(), audit_step.role_title),
+            from_vendor: Some(audit_step.vendor),
+            model: Some(audit_step.model.clone()),
+        });
+
+        let audit_res = invoke_step(
             audit_step.vendor,
             &audit_step.model,
             StepKind::Auditor,
@@ -330,9 +360,12 @@ pub async fn run_approved_council(
             &audit_prompt,
             round,
             &cfg,
+            &tx,
         )
-        .await
-        {
+        .await;
+        let _ = tx.send(OrchestratorEvent::StreamClear);
+
+        let audit = match audit_res {
             Ok(out) => out,
             Err(err) => {
                 let _ = tx.send(OrchestratorEvent::Error(format!(

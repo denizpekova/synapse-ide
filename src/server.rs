@@ -2,7 +2,7 @@ use crate::orchestrator::{run_approved_council, run_planner_turn, run_single_mod
 use crate::protocol::{
     AgentMessage, ChatSession, ChatSessionSummary, CouncilStep, CustomLlmProvider, EffortLevel,
     MessageKind, OrchestratorEvent, PipelinePhase, ProposedPatch, ProviderMode, RunConfig,
-    UserAccount,
+    StreamingReply, UserAccount,
 };
 use crate::providers::{fetch_custom_provider_models, test_custom_provider};
 use crate::quota::{load_quotas, save_quotas, sync_quotas_from_local_clis, VendorQuota};
@@ -45,6 +45,7 @@ pub struct AppState {
     pub planner_turns: u32,
     pub plan_draft: Option<String>,
     pub messages: Vec<AgentMessage>,
+    pub streaming_reply: Option<StreamingReply>,
     pub latest_patch: Option<ProposedPatch>,
     pub sessions: Vec<ChatSession>,
     pub current_session_id: Option<String>,
@@ -100,6 +101,7 @@ impl AppState {
             planner_turns: 0,
             plan_draft: None,
             messages: Vec::new(),
+            streaming_reply: None,
             checkpoints: Vec::new(),
             next_checkpoint: 1,
             theme: load_json_config("theme.json").unwrap_or_else(|| "iris".into()),
@@ -198,6 +200,7 @@ struct StateSnapshot {
     is_running: bool,
     can_approve_plan: bool,
     messages: Vec<AgentMessage>,
+    streaming_reply: Option<StreamingReply>,
     latest_patch: Option<ProposedPatch>,
     sessions: Vec<ChatSessionSummary>,
     current_session_id: Option<String>,
@@ -392,6 +395,7 @@ async fn get_state(State(shared): State<SharedState>) -> Json<StateSnapshot> {
             && s.phase == PipelinePhase::AwaitingPlanApproval
             && s.plan_draft.is_some(),
         messages: s.messages.clone(),
+        streaming_reply: s.streaming_reply.clone(),
         theme: s.theme.clone(),
         checkpoint: s.checkpoints.last().map(|c| (c.id, c.file.clone())),
         latest_patch: s.latest_patch.clone(),
@@ -537,7 +541,28 @@ fn spawn_event_bridge(shared: SharedState, mut rx: mpsc::UnboundedReceiver<Orche
                     s.phase = p;
                     if !p.is_running() {
                         s.cancel_tx = None;
+                        s.streaming_reply = None;
                     }
+                }
+                OrchestratorEvent::StreamStart {
+                    from_label,
+                    from_vendor,
+                    model,
+                } => {
+                    s.streaming_reply = Some(StreamingReply {
+                        from_label,
+                        from_vendor,
+                        model,
+                        content: String::new(),
+                    });
+                }
+                OrchestratorEvent::StreamChunk(chunk) => {
+                    if let Some(sr) = &mut s.streaming_reply {
+                        sr.content.push_str(&chunk);
+                    }
+                }
+                OrchestratorEvent::StreamClear => {
+                    s.streaming_reply = None;
                 }
                 OrchestratorEvent::Message(msg) => {
                     if let Some(vendor) = msg.from_vendor {

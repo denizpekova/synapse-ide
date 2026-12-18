@@ -143,23 +143,60 @@ pub fn enriched_path() -> String {
     parts.join(sep)
 }
 
+pub fn resolve_cli_executable(program: &str) -> PathBuf {
+    let p = PathBuf::from(program);
+    if p.is_absolute() && p.is_file() {
+        return p;
+    }
+
+    let path_str = enriched_path();
+    let sep = if cfg!(target_os = "windows") { ';' } else { ':' };
+    let exts: &[&str] = if cfg!(target_os = "windows") {
+        &[".exe", ".cmd", ".bat", ""]
+    } else {
+        &[""]
+    };
+
+    for dir in path_str.split(sep).filter(|d| !d.is_empty()) {
+        for ext in exts {
+            let candidate = PathBuf::from(dir).join(format!("{program}{ext}"));
+            if candidate.is_file() {
+                return candidate;
+            }
+        }
+    }
+
+    p
+}
+
+pub fn build_direct_command(program: &str, args: &[String]) -> Command {
+    let exe = resolve_cli_executable(program);
+    let is_batch = exe
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"))
+        .unwrap_or(false);
+
+    let mut cmd = if cfg!(target_os = "windows") && is_batch {
+        let mut c = Command::new("cmd");
+        c.arg("/C").arg(&exe).args(args);
+        c
+    } else {
+        let mut c = Command::new(&exe);
+        c.args(args);
+        c
+    };
+
+    cmd.env("PATH", enriched_path());
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(0x08000000);
+    cmd
+}
+
 pub async fn check_subscription_status(vendor: SubscriptionVendor) -> ConnectionState {
     let bin = vendor.binary_name();
-
-    let output = if cfg!(target_os = "windows") {
-        let mut c = Command::new("cmd");
-        c.args(["/C", bin, "--version"])
-            .env("PATH", enriched_path());
-        #[cfg(target_os = "windows")]
-        c.creation_flags(0x08000000);
-        c.output().await
-    } else {
-        Command::new(bin)
-            .arg("--version")
-            .env("PATH", enriched_path())
-            .output()
-            .await
-    };
+    let args = vec!["--version".to_string()];
+    let output = build_direct_command(bin, &args).output().await;
 
     match output {
         Ok(out) if out.status.success() => {
@@ -191,27 +228,19 @@ pub async fn check_subscription_status(vendor: SubscriptionVendor) -> Connection
 }
 
 async fn check_official_auth_status(vendor: SubscriptionVendor) -> Option<String> {
-    let cmd_str = match vendor {
-        SubscriptionVendor::Codex => "codex login status",
-        SubscriptionVendor::ClaudeCode => "claude auth status",
+    let (prog, args): (&str, Vec<String>) = match vendor {
+        SubscriptionVendor::Codex => (
+            "codex",
+            vec!["login".to_string(), "status".to_string()],
+        ),
+        SubscriptionVendor::ClaudeCode => (
+            "claude",
+            vec!["auth".to_string(), "status".to_string()],
+        ),
         SubscriptionVendor::AntigravityCli => return None,
     };
 
-    let out = if cfg!(target_os = "windows") {
-        let mut c = Command::new("cmd");
-        c.args(["/C", cmd_str]).env("PATH", enriched_path());
-        #[cfg(target_os = "windows")]
-        c.creation_flags(0x08000000);
-        c.output().await
-    } else {
-        let parts: Vec<&str> = cmd_str.split_whitespace().collect();
-        Command::new(parts[0])
-            .args(&parts[1..])
-            .env("PATH", enriched_path())
-            .output()
-            .await
-    }
-    .ok()?;
+    let out = build_direct_command(prog, &args).output().await.ok()?;
 
     if !out.status.success() {
         return None;
@@ -283,29 +312,18 @@ pub async fn test_connection_ping(
     let start = Instant::now();
     let prompt = "Sadece tek kelimeyle yanıt ver: OK";
 
-    let spawn_res = if cfg!(target_os = "windows") {
-        let mut c = Command::new("cmd");
-        c.args(["/C", exec_cmd])
-            .env("PATH", enriched_path())
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped());
-        #[cfg(target_os = "windows")]
-        c.creation_flags(0x08000000);
-        c.spawn()
-    } else {
-        let parts: Vec<&str> = exec_cmd.split_whitespace().collect();
-        let Some((prog, args)) = parts.split_first() else {
-            return (false, "Komut boş.".to_string());
-        };
-        Command::new(prog)
-            .args(args)
-            .env("PATH", enriched_path())
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .spawn()
+    let parts: Vec<String> = exec_cmd
+        .split_whitespace()
+        .map(ToString::to_string)
+        .collect();
+    let Some((prog, args)) = parts.split_first() else {
+        return (false, "Komut boş.".to_string());
     };
+    let mut cmd = build_direct_command(prog, args);
+    cmd.stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let spawn_res = cmd.spawn();
 
     let mut child = match spawn_res {
         Ok(c) => c,

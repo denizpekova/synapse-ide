@@ -403,6 +403,16 @@
     font-family: var(--font-mono);
     color: var(--text-muted);
   }
+  .stream-cursor {
+    display: inline-block;
+    width: 7px;
+    height: 14px;
+    margin-left: 3px;
+    vertical-align: -2px;
+    background: var(--accent-agy);
+    border-radius: 2px;
+    animation: synapsePulse 0.9s infinite ease-in-out;
+  }
 
   
   .composer-outer {
@@ -2155,7 +2165,8 @@ function renderAll(s) {
     runningStartedAt = null;
   }
 
-  const renderKey = `${s.messages.length}|${s.can_approve_plan}|${s.latest_patch ? s.latest_patch.target_file : ''}|${s.phase}|${s.council_mode}|${s.is_running}`;
+  const streamLen = s.streaming_reply && s.streaming_reply.content ? s.streaming_reply.content.length : 0;
+  const renderKey = `${s.messages.length}|${s.can_approve_plan}|${s.latest_patch ? s.latest_patch.target_file : ''}|${s.phase}|${s.council_mode}|${s.is_running}|${streamLen}`;
   if (renderKey !== lastRenderKey) {
     lastRenderKey = renderKey;
     renderMessages(s);
@@ -2269,7 +2280,23 @@ function renderMessages(s) {
     </div>`;
   }
 
-  if (s.is_running) {
+  if (s.is_running && s.streaming_reply && s.streaming_reply.content) {
+    const sr = s.streaming_reply;
+    const tagCls = sr.from_vendor || 'User';
+    const secs = runningStartedAt ? Math.max(1, Math.floor((Date.now() - runningStartedAt) / 1000)) : 1;
+    html += `<div class="msg-card">
+      <div class="msg-head">
+        <span class="agent-tag ${tagCls}">${escapeHtml(sr.from_label)}</span>
+        ${sr.model ? `<span class="model-tag">${escapeHtml(sr.model)}</span>` : ''}
+        <div class="msg-meta">
+          <span style="color:var(--ok-fg);">● Canlı</span>
+          <span class="typing-elapsed" id="typing-elapsed">${secs}sn</span>
+        </div>
+      </div>
+      ${formatContent(sr.content, s.messages.length + 1)}
+      <span class="stream-cursor"></span>
+    </div>`;
+  } else if (s.is_running) {
     let activeName = VENDOR_NAMES[s.direct_vendor] || 'Ajan';
     let activeModel = s.direct_model;
     let tagCls = s.direct_vendor || 'User';
@@ -3246,8 +3273,12 @@ document.addEventListener('keydown', e => {
   }
 });
 
-pollState();
-setInterval(pollState, 400);
+async function pollLoop() {
+  await pollState();
+  const delay = appState && appState.is_running ? 120 : 450;
+  setTimeout(pollLoop, delay);
+}
+pollLoop();
 </script>
 </body>
 </html>
