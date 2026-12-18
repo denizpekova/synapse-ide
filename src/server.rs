@@ -1,7 +1,8 @@
 use crate::orchestrator::{run_approved_council, run_planner_turn, run_single_model_turn};
 use crate::protocol::{
-    AgentMessage, CouncilStep, CustomLlmProvider, EffortLevel, MessageKind, OrchestratorEvent,
-    PipelinePhase, ProposedPatch, ProviderMode, RunConfig, UserAccount,
+    AgentMessage, ChatSession, ChatSessionSummary, CouncilStep, CustomLlmProvider, EffortLevel,
+    MessageKind, OrchestratorEvent, PipelinePhase, ProposedPatch, ProviderMode, RunConfig,
+    UserAccount,
 };
 use crate::providers::{fetch_custom_provider_models, test_custom_provider};
 use crate::quota::{load_quotas, save_quotas, sync_quotas_from_local_clis, VendorQuota};
@@ -41,6 +42,8 @@ pub struct AppState {
     pub plan_draft: Option<String>,
     pub messages: Vec<AgentMessage>,
     pub latest_patch: Option<ProposedPatch>,
+    pub sessions: Vec<ChatSession>,
+    pub current_session_id: Option<String>,
     pub accounts: Vec<SubscriptionAccount>,
     pub custom_providers: Vec<CustomLlmProvider>,
     pub quotas: Vec<VendorQuota>,
@@ -56,9 +59,24 @@ impl AppState {
             .into_iter()
             .map(SubscriptionAccount::new)
             .collect();
-        let council = load_json_config("council.json").unwrap_or_else(CouncilStep::default_council);
+        let mut council: Vec<CouncilStep> =
+            load_json_config("council.json").unwrap_or_else(CouncilStep::default_council);
+        for step in &mut council {
+            if step.model == "gpt-6.3-codex" {
+                step.model = "default".to_string();
+            } else if step.model == "gemini-neon" {
+                step.model = "gemini-4-neon-medium".to_string();
+            } else if step.model == "gemini-carbon" {
+                step.model = "gemini-4-carbon-medium".to_string();
+            } else if step.model == "gemini-helium" {
+                step.model = "gemini-helium-medium".to_string();
+            } else if step.model == "gemini-hydrogen" {
+                step.model = "gemini-4-hydrogen-medium".to_string();
+            }
+        }
         let user = load_json_config("account.json").unwrap_or_default();
         let custom_providers = load_json_config("custom_providers.json").unwrap_or_default();
+        let sessions = load_json_config("history.json").unwrap_or_default();
         let quotas = load_quotas();
 
         Self {
@@ -78,6 +96,8 @@ impl AppState {
             plan_draft: None,
             messages: Vec::new(),
             latest_patch: None,
+            sessions,
+            current_session_id: None,
             accounts,
             custom_providers,
             quotas,
@@ -93,6 +113,56 @@ impl AppState {
             .iter()
             .map(|a| (a.vendor, a.exec_cmd.clone()))
             .collect()
+    }
+
+    fn persist_current_session(&mut self) {
+        if self.messages.is_empty() {
+            return;
+        }
+        let now = chrono::Local::now().format("%d.%m %H:%M").to_string();
+        let id = self
+            .current_session_id
+            .clone()
+            .unwrap_or_else(|| format!("chat-{}", chrono::Utc::now().timestamp_millis()));
+        self.current_session_id = Some(id.clone());
+
+        let first_user = self
+            .messages
+            .iter()
+            .find(|m| m.from_label == "Sen")
+            .map(|m| m.content.trim())
+            .unwrap_or("Yeni Sohbet");
+        let title: String = first_user
+            .lines()
+            .next()
+            .unwrap_or("Yeni Sohbet")
+            .chars()
+            .take(44)
+            .collect();
+
+        let owner = if self.user.signed_in {
+            Some(self.user.username.clone())
+        } else {
+            None
+        };
+
+        let snapshot = ChatSession {
+            id: id.clone(),
+            title,
+            updated_at: now,
+            owner,
+            council_mode: self.council_mode,
+            messages: self.messages.clone(),
+            plan_draft: self.plan_draft.clone(),
+            latest_patch: self.latest_patch.clone(),
+        };
+
+        self.sessions.retain(|s| s.id != id);
+        self.sessions.insert(0, snapshot);
+        if self.sessions.len() > 50 {
+            self.sessions.truncate(50);
+        }
+        save_json_config("history.json", &self.sessions);
     }
 }
 
@@ -118,6 +188,8 @@ struct StateSnapshot {
     can_approve_plan: bool,
     messages: Vec<AgentMessage>,
     latest_patch: Option<ProposedPatch>,
+    sessions: Vec<ChatSessionSummary>,
+    current_session_id: Option<String>,
     accounts: Vec<SubscriptionAccount>,
     custom_providers: Vec<CustomLlmProvider>,
     quotas: Vec<VendorQuota>,
@@ -237,6 +309,8 @@ pub async fn start_local_server(shared: SharedState) -> u16 {
         .route("/api/mode/set", post(set_chat_mode))
         .route("/api/pipeline/stop", post(stop_pipeline))
         .route("/api/pipeline/clear", post(clear_pipeline))
+        .route("/api/history/load", post(load_history_session))
+        .route("/api/history/delete", post(delete_history_session))
         .route("/api/patch/apply", post(apply_patch))
         .route("/api/council/update", post(update_council))
         .route("/api/council/reset", post(reset_council))
@@ -244,6 +318,7 @@ pub async fn start_local_server(shared: SharedState) -> u16 {
         .route("/api/account/signout", post(account_signout))
         .route("/api/subscriptions/refresh", post(refresh_subscriptions))
         .route("/api/subscriptions/login", post(login_subscription))
+        .route("/api/subscriptions/logout", post(logout_subscription))
         .route("/api/subscriptions/install", post(install_subscription))
         .route("/api/subscriptions/ping", post(ping_subscription))
         .route("/api/subscriptions/update", post(update_subscription_cmds))
@@ -301,6 +376,17 @@ async fn get_state(State(shared): State<SharedState>) -> Json<StateSnapshot> {
             && s.plan_draft.is_some(),
         messages: s.messages.clone(),
         latest_patch: s.latest_patch.clone(),
+        sessions: s
+            .sessions
+            .iter()
+            .map(|c| ChatSessionSummary {
+                id: c.id.clone(),
+                title: c.title.clone(),
+                updated_at: c.updated_at.clone(),
+                message_count: c.messages.len(),
+            })
+            .collect(),
+        current_session_id: s.current_session_id.clone(),
         accounts: s.accounts.clone(),
         custom_providers: s.custom_providers.clone(),
         quotas: s.quotas.clone(),
@@ -441,13 +527,16 @@ fn spawn_event_bridge(shared: SharedState, mut rx: mpsc::UnboundedReceiver<Orche
                         save_quotas(&s.quotas);
                     }
                     s.messages.push(msg);
+                    s.persist_current_session();
                 }
                 OrchestratorEvent::PatchReady(patch) => {
                     s.status_toast = format!("Yeni kod hazır: {}", patch.target_file);
                     s.latest_patch = Some(patch);
+                    s.persist_current_session();
                 }
                 OrchestratorEvent::PlanDraftUpdated(draft) => {
                     s.plan_draft = Some(draft);
+                    s.persist_current_session();
                 }
                 OrchestratorEvent::Error(err) => {
                     s.status_toast = err.clone();
@@ -641,6 +730,7 @@ async fn clear_pipeline(State(shared): State<SharedState>) -> Json<OkResp> {
         s.messages.clear();
         s.latest_patch = None;
         s.plan_draft = None;
+        s.current_session_id = None;
         s.planner_turns = 0;
         s.phase = PipelinePhase::Idle;
         s.status_toast = "Yeni oturum hazır.".to_string();
@@ -648,6 +738,60 @@ async fn clear_pipeline(State(shared): State<SharedState>) -> Json<OkResp> {
     Json(OkResp {
         ok: true,
         message: "Temizlendi".to_string(),
+    })
+}
+
+async fn load_history_session(
+    State(shared): State<SharedState>,
+    Json(req): Json<IdReq>,
+) -> Json<OkResp> {
+    let mut s = shared.lock().unwrap();
+    if s.phase.is_running() {
+        return Json(OkResp {
+            ok: false,
+            message: "Önce çalışan ajanı durdur.".to_string(),
+        });
+    }
+    let Some(found) = s.sessions.iter().find(|c| c.id == req.id).cloned() else {
+        return Json(OkResp {
+            ok: false,
+            message: "Sohbet bulunamadı.".to_string(),
+        });
+    };
+    s.current_session_id = Some(found.id);
+    s.messages = found.messages;
+    s.plan_draft = found.plan_draft;
+    s.latest_patch = found.latest_patch;
+    s.council_mode = found.council_mode;
+    s.phase = if s.council_mode && s.plan_draft.is_some() {
+        PipelinePhase::AwaitingPlanApproval
+    } else {
+        PipelinePhase::Idle
+    };
+    s.status_toast = format!("Sohbet yüklendi: {}", found.title);
+    Json(OkResp {
+        ok: true,
+        message: s.status_toast.clone(),
+    })
+}
+
+async fn delete_history_session(
+    State(shared): State<SharedState>,
+    Json(req): Json<IdReq>,
+) -> Json<OkResp> {
+    let mut s = shared.lock().unwrap();
+    s.sessions.retain(|c| c.id != req.id);
+    if s.current_session_id.as_deref() == Some(req.id.as_str()) {
+        s.current_session_id = None;
+        s.messages.clear();
+        s.plan_draft = None;
+        s.latest_patch = None;
+        s.phase = PipelinePhase::Idle;
+    }
+    save_json_config("history.json", &s.sessions);
+    Json(OkResp {
+        ok: true,
+        message: "Sohbet silindi.".to_string(),
     })
 }
 
@@ -797,6 +941,30 @@ async fn login_subscription(
     }
 }
 
+async fn logout_subscription(
+    State(shared): State<SharedState>,
+    Json(req): Json<VendorReq>,
+) -> Json<OkResp> {
+    let logout_cmd = req.vendor.default_logout_cmd();
+    match launch_terminal_command("Synapse — Oturum Kapatma", logout_cmd) {
+        Ok(()) => {
+            let mut s = shared.lock().unwrap();
+            s.status_toast = format!(
+                "{} oturum kapatma terminali açıldı. Bitince 'Tümünü Tara'ya bas.",
+                req.vendor.title()
+            );
+            Json(OkResp {
+                ok: true,
+                message: s.status_toast.clone(),
+            })
+        }
+        Err(e) => Json(OkResp {
+            ok: false,
+            message: e,
+        }),
+    }
+}
+
 async fn install_subscription(
     State(shared): State<SharedState>,
     Json(req): Json<VendorReq>,
@@ -877,6 +1045,8 @@ async fn calibrate_quota(
 ) -> Json<OkResp> {
     let mut s = shared.lock().unwrap();
     if let Some(q) = s.quotas.iter_mut().find(|q| q.vendor == req.vendor) {
+        q.has_live_pct = true;
+        q.source = "Manuel Kalibre".to_string();
         q.window_5h_used_pct = req.window_5h_used_pct.clamp(0.0, 100.0);
         q.weekly_used_pct = req.weekly_used_pct.clamp(0.0, 100.0);
         if let Some(tier) = req.plan_tier {

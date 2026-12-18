@@ -59,8 +59,16 @@ impl SubscriptionVendor {
     pub fn default_login_cmd(self) -> &'static str {
         match self {
             Self::Codex => "codex login",
-            Self::ClaudeCode => "claude login",
+            Self::ClaudeCode => "claude auth login",
             Self::AntigravityCli => "agy login",
+        }
+    }
+
+    pub fn default_logout_cmd(self) -> &'static str {
+        match self {
+            Self::Codex => "codex logout",
+            Self::ClaudeCode => "claude auth logout",
+            Self::AntigravityCli => "agy logout",
         }
     }
 }
@@ -136,7 +144,9 @@ pub async fn check_subscription_status(vendor: SubscriptionVendor) -> Connection
                 .trim()
                 .to_string();
 
-            if has_local_auth_session(vendor) {
+            if let Some(detail) = check_official_auth_status(vendor).await {
+                ConnectionState::Connected { version: detail }
+            } else if has_local_auth_session(vendor) {
                 ConnectionState::Connected { version }
             } else {
                 ConnectionState::NeedsLogin { version }
@@ -145,6 +155,62 @@ pub async fn check_subscription_status(vendor: SubscriptionVendor) -> Connection
         Ok(_) => ConnectionState::CliNotFound,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => ConnectionState::CliNotFound,
         Err(e) => ConnectionState::Error(e.to_string()),
+    }
+}
+
+async fn check_official_auth_status(vendor: SubscriptionVendor) -> Option<String> {
+    let cmd_str = match vendor {
+        SubscriptionVendor::Codex => "codex login status",
+        SubscriptionVendor::ClaudeCode => "claude auth status",
+        SubscriptionVendor::AntigravityCli => return None,
+    };
+
+    let out = if cfg!(target_os = "windows") {
+        Command::new("cmd").args(["/C", cmd_str]).output().await
+    } else {
+        let parts: Vec<&str> = cmd_str.split_whitespace().collect();
+        Command::new(parts[0]).args(&parts[1..]).output().await
+    }
+    .ok()?;
+
+    if !out.status.success() {
+        return None;
+    }
+
+    let combined = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    match vendor {
+        SubscriptionVendor::Codex => {
+            let line = combined.lines().find(|l| !l.trim().is_empty())?.trim();
+            if line.to_lowercase().contains("logged in") {
+                Some(line.to_string())
+            } else {
+                None
+            }
+        }
+        SubscriptionVendor::ClaudeCode => {
+            let v: serde_json::Value = serde_json::from_str(combined.trim()).ok()?;
+            if v.get("loggedIn").and_then(|b| b.as_bool()) == Some(true) {
+                let plan = v
+                    .get("subscriptionType")
+                    .or_else(|| v.get("planTier"))
+                    .and_then(|s| s.as_str())
+                    .unwrap_or("Pro");
+                let email = v.get("email").and_then(|s| s.as_str()).unwrap_or("");
+                if email.is_empty() {
+                    Some(format!("Claude {plan}"))
+                } else {
+                    Some(format!("{plan} · {email}"))
+                }
+            } else {
+                None
+            }
+        }
+        SubscriptionVendor::AntigravityCli => None,
     }
 }
 

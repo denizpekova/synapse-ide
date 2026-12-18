@@ -198,9 +198,9 @@ pub async fn invoke_direct(
                 .get(&vendor)
                 .map(String::as_str)
                 .unwrap_or_else(|| vendor.default_exec_cmd());
-            let cmd_with_model = inject_model_flag(base_cmd, model);
+            let final_cmd = build_cli_command(vendor, base_cmd, model, cfg.effort);
             run_official_cli(
-                &cmd_with_model,
+                &final_cmd,
                 sys,
                 user_prompt,
                 cfg.workspace_root.as_deref(),
@@ -229,9 +229,9 @@ pub async fn invoke_step(
                 .get(&vendor)
                 .map(String::as_str)
                 .unwrap_or_else(|| vendor.default_exec_cmd());
-            let cmd_with_model = inject_model_flag(base_cmd, model);
+            let final_cmd = build_cli_command(vendor, base_cmd, model, cfg.effort);
             run_official_cli(
-                &cmd_with_model,
+                &final_cmd,
                 system_prompt,
                 user_prompt,
                 cfg.workspace_root.as_deref(),
@@ -241,15 +241,49 @@ pub async fn invoke_step(
     }
 }
 
-fn inject_model_flag(base_cmd: &str, model: &str) -> String {
+fn build_cli_command(
+    vendor: SubscriptionVendor,
+    base_cmd: &str,
+    model: &str,
+    effort: EffortLevel,
+) -> String {
+    let trimmed = base_cmd.trim();
     let m = model.trim();
-    if m.is_empty() || base_cmd.contains("--model") || base_cmd.contains(" -m ") {
-        return base_cmd.to_string();
+    let use_model = !m.is_empty()
+        && !m.eq_ignore_ascii_case("default")
+        && !trimmed.contains("--model")
+        && !trimmed.contains(" -m ");
+
+    let mut flags = Vec::new();
+    if use_model {
+        flags.push(format!("--model {m}"));
     }
-    if let Some(prefix) = base_cmd.strip_suffix(" -") {
-        format!("{prefix} --model {m} -")
-    } else {
-        format!("{base_cmd} --model {m}")
+    if vendor == SubscriptionVendor::AntigravityCli && !trimmed.contains("--effort") {
+        flags.push(format!("--effort {}", effort.as_flag()));
+    }
+
+    if flags.is_empty() {
+        return trimmed.to_string();
+    }
+    let flag_str = flags.join(" ");
+
+    match vendor {
+        SubscriptionVendor::Codex => {
+            if let Some(prefix) = trimmed.strip_suffix(" -") {
+                format!("{prefix} {flag_str} -")
+            } else {
+                format!("{trimmed} {flag_str}")
+            }
+        }
+        SubscriptionVendor::ClaudeCode | SubscriptionVendor::AntigravityCli => {
+            if let Some(prefix) = trimmed.strip_suffix(" -p") {
+                format!("{prefix} {flag_str} -p")
+            } else if let Some(prefix) = trimmed.strip_suffix(" --print") {
+                format!("{prefix} {flag_str} --print")
+            } else {
+                format!("{trimmed} {flag_str}")
+            }
+        }
     }
 }
 

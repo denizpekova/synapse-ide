@@ -64,7 +64,7 @@ impl CouncilStep {
                 kind: StepKind::Planner,
                 role_title: "Danışman & Planlayıcı".to_string(),
                 vendor: SubscriptionVendor::Codex,
-                model: "gpt-6.3-codex".to_string(),
+                model: "default".to_string(),
                 system_prompt: "Sen proje danışmanı ve mimarsın. Kullanıcı henüz fikrini yeni anlatıyorsa hemen kodlama veya dağıtım başlatma; önce eksik detayları (hedef kitle, teknoloji yığını, kapsam, öncelikli özellikler) kısa ve net sorularla netleştir. Yeterli detay toplandığında yapılandırılmış bir mimari plan sun ve kullanıcının onayını bekle.".to_string(),
                 enabled: true,
             },
@@ -82,7 +82,7 @@ impl CouncilStep {
                 kind: StepKind::Auditor,
                 role_title: "Denetleyici & Onay".to_string(),
                 vendor: SubscriptionVendor::AntigravityCli,
-                model: "gemini-neon".to_string(),
+                model: "gemini-4-neon-medium".to_string(),
                 system_prompt: "Onaylanan plan ile üretilen kodu denetle. Hata, panic riski, eksik test veya plan ihlali varsa ilk satırda `VERDICT: REVISE` yaz ve somut düzeltme listesi ver. Her şey temizse ilk satırda `VERDICT: APPROVED` yaz.".to_string(),
                 enabled: true,
             },
@@ -199,6 +199,26 @@ pub struct ProposedPatch {
     pub target_file: String,
     pub content: String,
     pub summary: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChatSession {
+    pub id: String,
+    pub title: String,
+    pub updated_at: String,
+    pub owner: Option<String>,
+    pub council_mode: bool,
+    pub messages: Vec<AgentMessage>,
+    pub plan_draft: Option<String>,
+    pub latest_patch: Option<ProposedPatch>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChatSessionSummary {
+    pub id: String,
+    pub title: String,
+    pub updated_at: String,
+    pub message_count: usize,
 }
 
 #[derive(Debug, Clone)]

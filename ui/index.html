@@ -158,8 +158,8 @@
 
   
   .council-topbar {
-    height: 48px; padding: 0 24px; border-bottom: 1px solid var(--border);
-    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    min-height: 48px; padding: 8px 20px; border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
   }
   .stepper { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
   .step-pill {
@@ -215,7 +215,61 @@
   .model-tag { font-size: 11px; font-family: var(--font-mono); color: var(--text-muted); background: rgba(255,255,255,0.05); padding: 1px 6px; border-radius: 5px; }
   .handoff-txt { font-size: 12px; color: var(--text-secondary); }
   .msg-meta { margin-left: auto; display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--text-muted); }
-  .msg-body { font-size: 13.8px; color: var(--text-primary); white-space: pre-wrap; word-break: break-word; }
+  .msg-body { font-size: 13.8px; color: var(--text-primary); line-height: 1.62; word-break: break-word; }
+  .msg-body h1, .msg-body h2, .msg-body h3 { margin: 12px 0 6px; font-weight: 600; color: var(--text-primary); }
+  .msg-body h1 { font-size: 18px; }
+  .msg-body h2 { font-size: 15.5px; }
+  .msg-body h3 { font-size: 14px; color: #D7D7D0; }
+  .msg-body p { margin: 5px 0; }
+  .msg-body ul { margin: 5px 0 8px 20px; }
+  .msg-body li { margin: 3px 0; }
+  .msg-body hr { border: none; border-top: 1px solid var(--border); margin: 12px 0; }
+  .msg-body code { background: var(--bg-code); padding: 1px 5px; border-radius: 4px; font-family: var(--font-mono); font-size: 12.5px; color: #D8E2EE; }
+  .msg-body table { width: 100%; border-collapse: collapse; margin: 10px 0; font-size: 13px; }
+  .msg-body th, .msg-body td { border: 1px solid var(--border); padding: 6px 10px; text-align: left; }
+  .msg-body th { background: rgba(255,255,255,0.04); font-weight: 600; color: var(--text-primary); }
+  .msg-body td { color: var(--text-secondary); }
+
+  .code-wrap { position: relative; margin-top: 10px; }
+  .code-wrap .msg-code { margin-top: 0; padding-top: 32px; }
+  .copy-btn {
+    border: 1px solid var(--border);
+    background: rgba(255,255,255,0.05);
+    color: var(--text-secondary);
+    border-radius: 6px;
+    padding: 2px 8px;
+    font-size: 11px;
+    font-family: inherit;
+    cursor: pointer;
+    transition: background 0.12s, color 0.12s;
+  }
+  .copy-btn:hover { background: rgba(255,255,255,0.11); color: var(--text-primary); }
+  .code-copy-btn { position: absolute; top: 7px; right: 8px; }
+
+  .history-list {
+    max-height: 170px;
+    overflow-y: auto;
+    padding: 0 8px 6px;
+  }
+  .hist-item {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 8px;
+    border-radius: 7px;
+    font-size: 12.5px;
+    color: var(--text-secondary);
+    cursor: pointer;
+  }
+  .hist-item:hover { background: var(--bg-hover); color: var(--text-primary); }
+  .hist-item.active { background: var(--bg-active); color: var(--text-primary); font-weight: 500; }
+  .hist-title { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .hist-del {
+    border: none; background: transparent; color: var(--text-muted);
+    cursor: pointer; font-size: 13px; padding: 0 4px; border-radius: 4px; opacity: 0;
+  }
+  .hist-item:hover .hist-del { opacity: 1; }
+  .hist-del:hover { color: var(--err-fg); background: rgba(255,255,255,0.06); }
   .msg-code {
     margin-top: 10px; background: var(--bg-code); border: 1px solid var(--border);
     border-radius: 10px; padding: 12px 14px; font-family: var(--font-mono);
@@ -239,6 +293,45 @@
     background: #1C2621; border: 1px solid rgba(95, 212, 157, 0.35);
     border-radius: 12px; padding: 12px 16px;
     display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  }
+
+  .typing-card {
+    background: var(--bg-elevated);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 14px 18px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .typing-dots {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .typing-dots span {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--accent-agy);
+    opacity: 0.3;
+    animation: synapsePulse 1.2s infinite ease-in-out;
+  }
+  .typing-dots span:nth-child(2) { animation-delay: 0.2s; }
+  .typing-dots span:nth-child(3) { animation-delay: 0.4s; }
+  @keyframes synapsePulse {
+    0%, 80%, 100% { opacity: 0.25; transform: scale(0.85); }
+    40% { opacity: 1; transform: scale(1.15); }
+  }
+  .typing-text {
+    font-size: 13px;
+    color: var(--text-secondary);
+  }
+  .typing-elapsed {
+    margin-left: auto;
+    font-size: 11.5px;
+    font-family: var(--font-mono);
+    color: var(--text-muted);
   }
 
   
@@ -632,6 +725,15 @@
 
     <div class="sidebar-divider"></div>
     <div class="section-label">
+      <span>Sohbet Geçmişi</span>
+      <span id="hist-scope-tag" style="font-size:10px; text-transform:none; opacity:.75;">Yerel</span>
+    </div>
+    <div class="history-list" id="history-list">
+      <div style="font-size:11.5px; color:var(--text-muted); padding:4px 8px;">Henüz sohbet yok.</div>
+    </div>
+
+    <div class="sidebar-divider"></div>
+    <div class="section-label">
       <span>Çalışma Alanı</span>
       <button class="icon-mini" onclick="pickWorkspace()">+ Seç</button>
     </div>
@@ -932,16 +1034,23 @@ let subFilter = 'all';
 let editorDirty = false;
 let lastRenderKey = '';
 let rolesRendered = false;
+let runningStartedAt = null;
 
 const MODEL_CATALOG = {
-  Codex: ['gpt-6.3-codex', 'gpt-6.3', 'gpt-5.4-codex', 'gpt-5.3-codex', 'o4-mini', 'o3'],
-  ClaudeCode: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-opus-4-6', 'claude-sonnet-4-6', 'claude-haiku-4-5'],
+  Codex: ['default', 'gpt-5.3-codex', 'gpt-5.4', 'gpt-5.2-codex', 'o4-mini', 'o3'],
+  ClaudeCode: ['default', 'opus', 'sonnet', 'haiku', 'claude-opus-5-5', 'claude-sonnet-5-5'],
   AntigravityCli: [
-    'gemini-neon',
-    'gemini-carbon',
-    'gemini-helium',
-    'gemini-hydrogen',
-    'orchestrator-gemini-neon-high'
+    'default',
+    'gemini-4-neon-medium',
+    'gemini-4-neon-high',
+    'gemini-4-neon-xhigh',
+    'gemini-4-carbon-medium',
+    'gemini-4-carbon-high',
+    'gemini-helium-medium',
+    'gemini-helium-high',
+    'gemini-4-hydrogen-medium',
+    'gemini-pro-orchestrator-neon',
+    'gemini-pro-orchestrator'
   ]
 };
 
@@ -1052,6 +1161,8 @@ function renderAll(s) {
   document.getElementById('user-avatar').textContent = (s.user.username || 'M')[0].toUpperCase();
   document.getElementById('user-name').textContent = s.user.username;
   document.getElementById('user-sub').textContent = s.user.signed_in ? (s.user.email || 'Açık Kaynak') : 'Hesap aç / Giriş yap';
+  document.getElementById('hist-scope-tag').textContent = s.user.signed_in ? s.user.username : 'Yerel';
+  renderHistoryList(s.sessions || [], s.current_session_id);
   document.getElementById('hero-greeting').textContent = s.user.signed_in
     ? `Sırada ne var, ${s.user.username}?`
     : 'Sırada ne var?';
@@ -1098,12 +1209,24 @@ function renderAll(s) {
   document.getElementById('phase-label').textContent = s.phase_label;
   document.getElementById('btn-start').style.display = s.is_running ? 'none' : 'inline-flex';
   document.getElementById('btn-stop').style.display = s.is_running ? 'inline-flex' : 'none';
-  document.getElementById('council-stage').classList.toggle('centered', s.messages.length === 0);
+  document.getElementById('council-stage').classList.toggle('centered', s.messages.length === 0 && !s.is_running);
 
-  const renderKey = `${s.messages.length}|${s.can_approve_plan}|${s.latest_patch ? s.latest_patch.target_file : ''}|${s.phase}|${s.council_mode}`;
+  if (s.is_running) {
+    if (!runningStartedAt) runningStartedAt = Date.now();
+  } else {
+    runningStartedAt = null;
+  }
+
+  const renderKey = `${s.messages.length}|${s.can_approve_plan}|${s.latest_patch ? s.latest_patch.target_file : ''}|${s.phase}|${s.council_mode}|${s.is_running}`;
   if (renderKey !== lastRenderKey) {
     lastRenderKey = renderKey;
     renderMessages(s);
+  }
+  if (s.is_running) {
+    const el = document.getElementById('typing-elapsed');
+    if (el && runningStartedAt) {
+      el.textContent = `${Math.max(1, Math.floor((Date.now() - runningStartedAt) / 1000))}sn`;
+    }
   }
 
   if (!document.activeElement || !document.activeElement.classList.contains('cmd-input')) {
@@ -1148,7 +1271,7 @@ function renderMessages(s) {
   const wrap = document.getElementById('council-messages');
   if (!s.messages.length) { wrap.innerHTML = ''; return; }
 
-  let html = s.messages.map(m => {
+  let html = s.messages.map((m, mIdx) => {
     const tagCls = m.from_vendor || 'User';
     const isUser = !m.from_vendor && m.from_label === 'Sen';
     return `<div class="msg-card${isUser ? ' user' : ''}">
@@ -1159,9 +1282,10 @@ function renderMessages(s) {
         <div class="msg-meta">
           ${m.round > 0 ? `<span>Tur ${m.round}</span>` : ''}
           <span>${escapeHtml(m.timestamp)}</span>
+          <button class="copy-btn" onclick="copyMessage(${mIdx}, this)">Kopyala</button>
         </div>
       </div>
-      ${formatContent(m.content)}
+      ${formatContent(m.content, mIdx)}
     </div>`;
   }).join('');
 
@@ -1188,22 +1312,174 @@ function renderMessages(s) {
     </div>`;
   }
 
+  if (s.is_running) {
+    let activeName = VENDOR_NAMES[s.direct_vendor] || 'Ajan';
+    let activeModel = s.direct_model;
+    let tagCls = s.direct_vendor || 'User';
+    if (!s.council_mode && s.direct_custom_id) {
+      const cp = (s.custom_providers || []).find(p => p.id === s.direct_custom_id);
+      if (cp) { activeName = cp.name; tagCls = 'User'; }
+    } else if (s.council_mode) {
+      const kindWanted = s.phase === 'Consulting' ? 'Planner' : (s.phase === 'Auditing' ? 'Auditor' : 'Implementer');
+      const st = (s.council || []).find(c => c.kind === kindWanted && c.enabled);
+      if (st) {
+        activeName = `${VENDOR_NAMES[st.vendor] || st.vendor} · ${st.role_title}`;
+        activeModel = st.model;
+        tagCls = st.vendor;
+      }
+    }
+    const secs = runningStartedAt ? Math.max(1, Math.floor((Date.now() - runningStartedAt) / 1000)) : 1;
+    html += `<div class="typing-card">
+      <div class="typing-dots"><span></span><span></span><span></span></div>
+      <span class="agent-tag ${tagCls}">${escapeHtml(activeName)}</span>
+      <span class="model-tag">${escapeHtml(activeModel)}</span>
+      <span class="typing-text">${escapeHtml(s.phase_label || 'Yazıyor...')}</span>
+      <span class="typing-elapsed" id="typing-elapsed">${secs}sn</span>
+    </div>`;
+  }
+
   wrap.innerHTML = html;
   const feed = document.getElementById('council-feed');
   feed.scrollTop = feed.scrollHeight;
 }
 
-function formatContent(text) {
+function formatInlineMd(line) {
+  let s = escapeHtml(line);
+  s = s.replace(/`([^`]+)`/g, '<code>$1</code>');
+  s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+  return s;
+}
+
+function renderMarkdownText(text) {
+  const lines = text.split('\n');
+  let html = '';
+  let inList = false;
+  let i = 0;
+  while (i < lines.length) {
+    const raw = lines[i];
+    const t = raw.trim();
+
+    if (t.startsWith('|') && t.endsWith('|') && i + 1 < lines.length && /^\|[\s\-:|]+\|$/.test(lines[i + 1].trim())) {
+      if (inList) { html += '</ul>'; inList = false; }
+      const headers = t.slice(1, -1).split('|').map(c => `<th>${formatInlineMd(c.trim())}</th>`).join('');
+      i += 2;
+      let rows = '';
+      while (i < lines.length && lines[i].trim().startsWith('|') && lines[i].trim().endsWith('|')) {
+        const cols = lines[i].trim().slice(1, -1).split('|').map(c => `<td>${formatInlineMd(c.trim())}</td>`).join('');
+        rows += `<tr>${cols}</tr>`;
+        i++;
+      }
+      html += `<table><thead><tr>${headers}</tr></thead><tbody>${rows}</tbody></table>`;
+      continue;
+    }
+
+    if (/^-{3,}$/.test(t)) {
+      if (inList) { html += '</ul>'; inList = false; }
+      html += '<hr />';
+    } else if (t.startsWith('### ')) {
+      if (inList) { html += '</ul>'; inList = false; }
+      html += `<h3>${formatInlineMd(t.slice(4))}</h3>`;
+    } else if (t.startsWith('## ')) {
+      if (inList) { html += '</ul>'; inList = false; }
+      html += `<h2>${formatInlineMd(t.slice(3))}</h2>`;
+    } else if (t.startsWith('# ')) {
+      if (inList) { html += '</ul>'; inList = false; }
+      html += `<h1>${formatInlineMd(t.slice(2))}</h1>`;
+    } else if (t.startsWith('- ') || t.startsWith('* ')) {
+      if (!inList) { html += '<ul>'; inList = true; }
+      html += `<li>${formatInlineMd(t.slice(2))}</li>`;
+    } else if (t === '') {
+      if (inList) { html += '</ul>'; inList = false; }
+    } else {
+      if (inList) { html += '</ul>'; inList = false; }
+      html += `<p>${formatInlineMd(raw)}</p>`;
+    }
+    i++;
+  }
+  if (inList) html += '</ul>';
+  return `<div class="msg-body">${html}</div>`;
+}
+
+let codeBlockStore = [];
+
+function formatContent(text, mIdx) {
+  if (mIdx === 0) codeBlockStore = [];
   const parts = text.split('```');
   return parts.map((part, idx) => {
     if (idx % 2 === 1) {
       const nl = part.indexOf('\n');
-      const code = nl >= 0 ? part.slice(nl + 1) : part;
-      return `<pre class="msg-code">${escapeHtml(code.trimEnd())}</pre>`;
+      const code = (nl >= 0 ? part.slice(nl + 1) : part).trimEnd();
+      const cid = codeBlockStore.length;
+      codeBlockStore.push(code);
+      return `<div class="code-wrap"><button class="copy-btn code-copy-btn" onclick="copyCodeBlock(${cid}, this)">Kopyala</button><pre class="msg-code">${escapeHtml(code)}</pre></div>`;
     }
     const clean = part.trim();
-    return clean ? `<div class="msg-body">${escapeHtml(clean)}</div>` : '';
+    return clean ? renderMarkdownText(clean) : '';
   }).join('');
+}
+
+async function copyText(str, btn) {
+  try {
+    await navigator.clipboard.writeText(str);
+  } catch (_) {
+    const ta = document.createElement('textarea');
+    ta.value = str;
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand('copy');
+    document.body.removeChild(ta);
+  }
+  if (btn) {
+    const orig = btn.textContent;
+    btn.textContent = 'Kopyalandı ✓';
+    setTimeout(() => { btn.textContent = orig; }, 1400);
+  }
+  showToast('Panoya kopyalandı.');
+}
+
+function copyMessage(mIdx, btn) {
+  if (!appState || !appState.messages[mIdx]) return;
+  copyText(appState.messages[mIdx].content, btn);
+}
+
+function copyCodeBlock(cid, btn) {
+  if (codeBlockStore[cid] === undefined) return;
+  copyText(codeBlockStore[cid], btn);
+}
+
+function renderHistoryList(sessions, activeId) {
+  const el = document.getElementById('history-list');
+  if (!el) return;
+  if (!sessions.length) {
+    const emptyHtml = '<div style="font-size:11.5px; color:var(--text-muted); padding:4px 8px;">Henüz sohbet yok.</div>';
+    if (el.dataset.h !== emptyHtml) { el.innerHTML = emptyHtml; el.dataset.h = emptyHtml; }
+    return;
+  }
+  const html = sessions.map(s => `
+    <div class="hist-item${s.id === activeId ? ' active' : ''}" onclick="loadHistory('${escapeJs(s.id)}')" title="${escapeHtml(s.title)} (${escapeHtml(s.updated_at)})">
+      <span class="hist-title">${escapeHtml(s.title)}</span>
+      <button class="hist-del" onclick="event.stopPropagation(); deleteHistory('${escapeJs(s.id)}')" title="Sil">×</button>
+    </div>
+  `).join('');
+  if (el.dataset.h !== html) { el.innerHTML = html; el.dataset.h = html; }
+}
+
+async function loadHistory(id) {
+  const r = await api('/api/history/load', { id });
+  if (r.ok) {
+    lastRenderKey = '';
+    setView('council');
+    pollState();
+  } else {
+    showToast(r.message);
+  }
+}
+
+async function deleteHistory(id) {
+  const r = await api('/api/history/delete', { id });
+  showToast(r.message);
+  lastRenderKey = '';
+  pollState();
 }
 
 function modelOptionsHtml(vendor, currentModel) {
@@ -1414,7 +1690,8 @@ function renderSubscriptions() {
         <div class="sub-actions">
           <span class="status-pill ${pillCls}">${escapeHtml(pillTxt)}</span>
           ${notFound ? `<button class="btn-install" onclick="installSub('${a.vendor}')">Kur</button>` : `<button class="btn-ghost" onclick="pingSub('${a.vendor}')">Test</button>`}
-          <button class="btn-white" onclick="loginSub('${a.vendor}')">Bağla</button>
+          ${a.state.kind === 'Connected' ? `<button class="btn-ghost" onclick="logoutSub('${a.vendor}')">Çıkış</button>` : ''}
+          <button class="btn-white" onclick="loginSub('${a.vendor}')">${a.state.kind === 'Connected' ? 'Hesap Değiştir' : 'Bağla'}</button>
         </div>
       </div>
       <div class="sub-extra">
@@ -1553,6 +1830,7 @@ async function saveCurrentFile() {
 async function applyPatch() { const r = await api('/api/patch/apply', {}); showToast(r.message); editorDirty = false; pollState(); }
 async function refreshSubs() { await api('/api/subscriptions/refresh', {}); showToast('CLI abonelikleri taranıyor...'); pollState(); }
 async function loginSub(vendor) { const r = await api('/api/subscriptions/login', { vendor }); showToast(r.message); }
+async function logoutSub(vendor) { const r = await api('/api/subscriptions/logout', { vendor }); showToast(r.message); }
 async function installSub(vendor) { const r = await api('/api/subscriptions/install', { vendor }); showToast(r.message); }
 async function pingSub(vendor) { await api('/api/subscriptions/ping', { vendor }); showToast('Bağlantı test ediliyor...'); pollState(); }
 async function saveCmds(vendor) {
@@ -1577,6 +1855,13 @@ function renderSidebarQuotas(quotas) {
   const el = document.getElementById('sidebar-quota-rows');
   if (!el) return;
   el.innerHTML = quotas.map(q => {
+    if (!q.has_live_pct) {
+      return `<div class="sq-row">
+        <span class="sq-name">${escapeHtml(VENDOR_SHORT[q.vendor] || q.title)}</span>
+        <div class="sq-track"><div class="sq-fill" style="width:0%; background:#555;"></div></div>
+        <span class="sq-pct" style="width:66px; color:var(--text-muted);">API yok</span>
+      </div>`;
+    }
     const rem4 = Math.max(0, Math.round(100 - q.window_5h_used_pct));
     const remW = Math.max(0, Math.round(100 - q.weekly_used_pct));
     const col = rem4 <= 15 ? '#EB7B84' : (VENDOR_COLORS[q.vendor] || '#64D9A6');
@@ -1597,18 +1882,11 @@ function renderQuotaPage(quotas) {
     const rem5 = Math.max(0, 100 - Number(q.window_5h_used_pct || 0)).toFixed(0);
     const usedW = Number(q.weekly_used_pct || 0).toFixed(1);
     const remW = Math.max(0, 100 - Number(q.weekly_used_pct || 0)).toFixed(0);
-    return `<div class="quota-card">
-      <div style="display:flex; align-items:center; justify-content:space-between; gap:10px;">
-        <div style="display:flex; align-items:center; gap:12px;">
-          <div class="vendor-icon">${VENDOR_SVGS[q.vendor] || ''}</div>
-          <div>
-            <div style="font-size:15px; font-weight:500;">${escapeHtml(q.title)}</div>
-            <div style="font-size:12.5px; color:var(--text-secondary);">${escapeHtml(q.plan_tier)}</div>
-          </div>
-        </div>
-        <span class="status-pill ok">Kalan %${rem5}</span>
-      </div>
+    const badgeHtml = q.has_live_pct
+      ? `<span class="status-pill ok">Kalan %${rem5}</span>`
+      : `<span class="status-pill neutral">Resmi API Paylaşmıyor</span>`;
 
+    const barsHtml = q.has_live_pct ? `
       <div class="quota-bar-block">
         <div class="quota-bar-head">
           <span>4 Saatlik Pencere (Kalan: %${rem5})</span>
@@ -1624,16 +1902,37 @@ function renderQuotaPage(quotas) {
         </div>
         <div class="quota-bar-track"><div class="quota-bar-fill" style="width:${Math.min(100, q.weekly_used_pct)}%; background:${col}; opacity:.75;"></div></div>
       </div>
+    ` : `
+      <div style="font-size:12.5px; color:var(--text-secondary); background:var(--bg-code); border:1px solid var(--border); border-radius:8px; padding:10px 12px;">
+        Bu CLI yerel olarak canlı kota yüzdesi yayınlamadığı için uydurma yüzde gösterilmiyor. Gerçek kotanı görmek için resmi paneli açabilir veya aşağıdan manuel girebilirsin.
+      </div>
+    `;
+
+    return `<div class="quota-card">
+      <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+        <div style="display:flex; align-items:center; gap:12px;">
+          <div class="vendor-icon">${VENDOR_SVGS[q.vendor] || ''}</div>
+          <div>
+            <div style="font-size:15px; font-weight:500;">${escapeHtml(q.title)}</div>
+            <div style="font-size:12.5px; color:var(--text-secondary);">${escapeHtml(q.plan_tier)}</div>
+          </div>
+        </div>
+        <div style="display:flex; align-items:center; gap:8px;">
+          ${badgeHtml}
+          ${q.official_usage_url ? `<a class="btn-ghost" style="text-decoration:none; padding:4px 10px; font-size:12px;" href="${escapeHtml(q.official_usage_url)}" target="_blank">Resmi Panel ↗</a>` : ''}
+        </div>
+      </div>
+
+      ${barsHtml}
 
       <div class="quota-meta-row">
         <span>Kaynak: <strong style="color:var(--text-primary);">${escapeHtml(q.source || 'Yerel Takip')}</strong></span>
-        <span>İstek: <strong style="color:var(--text-primary);">${q.requests_count}</strong></span>
-        <span>Tahmini Token: <strong style="color:var(--text-primary);">${Number(q.est_tokens).toLocaleString('tr-TR')}</strong></span>
+        <span>Synapse İstek: <strong style="color:var(--text-primary);">${q.requests_count}</strong></span>
         <span>Güncelleme: ${escapeHtml(q.last_updated)}</span>
       </div>
 
       <div class="quota-cal-row">
-        <span>Kalibre et (Kullanım %):</span>
+        <span>Manuel gir (Kullanım %):</span>
         <label>4s <input class="q-input" type="number" min="0" max="100" step="1" id="q5-${q.vendor}" value="${Math.round(q.window_5h_used_pct)}" /></label>
         <label>Hafta <input class="q-input" type="number" min="0" max="100" step="1" id="qw-${q.vendor}" value="${Math.round(q.weekly_used_pct)}" /></label>
         <button class="btn-ghost" style="padding:4px 10px;" onclick="calibrateQuota('${q.vendor}')">Kaydet</button>
