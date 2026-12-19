@@ -5,6 +5,7 @@ mod checkpoint;
 mod git;
 mod icon;
 mod mcp;
+mod models;
 mod orchestrator;
 mod protocol;
 mod providers;

@@ -34,6 +34,11 @@ impl AssetSource for SynapseAssets {
             "icons/image.svg" => Some(include_bytes!("../../assets/icons/image.svg")),
             "icons/file-text.svg" => Some(include_bytes!("../../assets/icons/file-text.svg")),
             "icons/copy.svg" => Some(include_bytes!("../../assets/icons/copy.svg")),
+            "icons/openai.svg" => Some(include_bytes!("../../assets/icons/openai.svg")),
+            "icons/claude.svg" => Some(include_bytes!("../../assets/icons/claude.svg")),
+            "icons/antigravity.svg" => Some(include_bytes!("../../assets/icons/antigravity.svg")),
+            "icons/zap.svg" => Some(include_bytes!("../../assets/icons/zap.svg")),
+            "icons/rotate-ccw.svg" => Some(include_bytes!("../../assets/icons/rotate-ccw.svg")),
             _ => None,
         };
         Ok(bytes.map(Cow::Borrowed))

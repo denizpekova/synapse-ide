@@ -1277,6 +1277,10 @@ fn build_cli_args(
                     }
                 }
             }
+            if !args.iter().any(|a| a.contains("model_reasoning_effort")) {
+                args.push("-c".to_string());
+                args.push(format!("model_reasoning_effort={}", effort.as_flag()));
+            }
             if !has_flag(&args, "--json") && !has_flag(&args, "-j") {
                 args.push("--json".to_string());
             }
@@ -1298,6 +1302,10 @@ fn build_cli_args(
                         args.push("default".to_string());
                     }
                 }
+            }
+            if !has_flag(&args, "--effort") {
+                args.push("--effort".to_string());
+                args.push(effort.as_flag().to_string());
             }
             if !has_flag(&args, "--output-format") {
                 args.push("--output-format".to_string());
@@ -1896,4 +1904,32 @@ fn friendly_limit_message(vendor: SubscriptionVendor, detail: &str) -> Option<St
         Some((false, t)) => format!("{name} limiti doldu. Sıfırlanma zamanı: {t}"),
         None => format!("{name} limiti doldu. Sıfırlanma süresi CLI tarafından bildirilmedi."),
     })
+}
+
+#[cfg(test)]
+mod effort_arg_tests {
+    use super::*;
+
+    fn joined(vendor: SubscriptionVendor, cmd: &str, effort: EffortLevel) -> String {
+        build_cli_args(vendor, cmd, "default", effort, PermissionMode::Quest)
+            .1
+            .join(" ")
+    }
+
+    #[test]
+    fn codex_and_claude_get_effort() {
+        let c = joined(SubscriptionVendor::Codex, "codex exec --skip-git-repo-check -", EffortLevel::High);
+        assert!(c.contains("-c model_reasoning_effort=high"), "{c}");
+        assert!(c.ends_with(" -") || c.ends_with("-"), "{c}");
+        let c = joined(SubscriptionVendor::ClaudeCode, "claude -p", EffortLevel::Max);
+        assert!(c.contains("--effort max"), "{c}");
+    }
+
+    #[test]
+    fn user_set_effort_is_respected() {
+        let c = joined(SubscriptionVendor::Codex, "codex exec -c model_reasoning_effort=low -", EffortLevel::Max);
+        assert_eq!(c.matches("model_reasoning_effort").count(), 1, "{c}");
+        let c = joined(SubscriptionVendor::ClaudeCode, "claude --effort low -p", EffortLevel::Max);
+        assert_eq!(c.matches("--effort").count(), 1, "{c}");
+    }
 }

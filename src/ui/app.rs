@@ -1,7 +1,7 @@
 use crate::protocol::{EffortLevel, MessageKind, PermissionMode, PipelinePhase};
 use crate::state::{
     dispatch_approve_council, dispatch_chat_prompt, dispatch_run_workflow, refresh_git_bg,
-    refresh_subscriptions_bg, SharedState,
+    refresh_models_bg, refresh_subscriptions_bg, watch_vendor_auth_bg, SharedState,
 };
 use crate::subscriptions::{ConnectionState, SubscriptionVendor};
 use crate::ui::icons::lucide;
@@ -69,6 +69,9 @@ pub struct SynapseApp {
     show_model_menu: bool,
     /// Last menu closed by an outside click, so its own trigger does not instantly reopen it.
     dismissed_menu: Option<(&'static str, std::time::Instant)>,
+    model_query: String,
+    model_group: usize,
+    model_show_more: bool,
     show_cmd_palette: bool,
     cmd_query: String,
     cmd_selected: usize,
@@ -119,6 +122,7 @@ impl SynapseApp {
         cx: &mut Context<Self>,
     ) -> Self {
         refresh_subscriptions_bg(shared.clone(), &rt);
+        refresh_models_bg(shared.clone(), &rt);
         refresh_git_bg(shared.clone(), &rt);
 
         cx.spawn(async move |this, cx| {
@@ -161,6 +165,9 @@ impl SynapseApp {
             show_branch_menu: false,
             show_model_menu: false,
             dismissed_menu: None,
+            model_query: String::new(),
+            model_group: 0,
+            model_show_more: false,
             show_cmd_palette: false,
             cmd_query: String::new(),
             cmd_selected: 0,
@@ -356,6 +363,62 @@ impl SynapseApp {
         !(open || just_dismissed)
     }
 
+    /// Settings card button: open install / login / logout in a terminal, then watch the
+    /// vendor's state until it changes.
+    fn run_subscription_action(&mut self, vendor: SubscriptionVendor, cx: &mut Context<Self>) {
+        let (state, login_cmd) = {
+            let s = self.shared.lock().unwrap();
+            match s.accounts.iter().find(|a| a.vendor == vendor) {
+                Some(a) => (a.state.clone(), a.login_cmd.clone()),
+                None => return,
+            }
+        };
+        let (cmd, reached): (String, fn(&ConnectionState) -> bool) = match state {
+            ConnectionState::CliNotFound => (vendor.install_cmd().to_string(), |s| {
+                !matches!(s, ConnectionState::CliNotFound)
+            }),
+            ConnectionState::Connected { .. } => (
+                vendor.default_logout_cmd().to_string(),
+                |s| !s.is_ready(),
+            ),
+            _ => (login_cmd, |s| s.is_ready()),
+        };
+        let msg = match crate::subscriptions::launch_terminal_command(vendor.title(), &cmd) {
+            Ok(()) => format!("Terminalde `{cmd}` başlatıldı."),
+            Err(e) => e,
+        };
+        if let Ok(mut s) = self.shared.lock() {
+            s.status_toast = msg;
+            if let Some(a) = s.accounts.iter_mut().find(|a| a.vendor == vendor) {
+                a.state = ConnectionState::Checking;
+            }
+        }
+        watch_vendor_auth_bg(self.shared.clone(), &self.rt, vendor, reached);
+        cx.notify();
+    }
+
+    /// Start the model picker on the group of the currently selected model, with an empty search.
+    fn reset_model_picker(&mut self) {
+        self.model_query.clear();
+        self.model_show_more = false;
+        refresh_models_bg(self.shared.clone(), &self.rt);
+        let s = self.shared.lock().unwrap();
+        self.model_group = if s.council_mode {
+            0
+        } else if let Some(cid) = &s.direct_custom_id {
+            4 + s
+                .custom_providers
+                .iter()
+                .position(|p| &p.id == cid)
+                .unwrap_or(0)
+        } else {
+            1 + SubscriptionVendor::all()
+                .iter()
+                .position(|v| *v == s.direct_vendor)
+                .unwrap_or(0)
+        };
+    }
+
     fn handle_key_down(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         let key = ev.keystroke.key.as_str();
         let mods = &ev.keystroke.modifiers;
@@ -499,8 +562,33 @@ impl SynapseApp {
             return;
         }
 
+        if self.show_model_menu {
+            match key {
+                "escape" => self.show_model_menu = false,
+                "backspace" => {
+                    self.model_query.pop();
+                }
+                "v" if mods.control || mods.platform => {
+                    if let Some(text) = cx.read_from_clipboard().and_then(|i| i.text()) {
+                        self.model_query.push_str(text.trim());
+                    }
+                }
+                _ => {
+                    if !mods.control && !mods.platform {
+                        if let Some(ch) = ev.keystroke.key_char.as_deref() {
+                            if !ch.is_empty() && ch.chars().all(|c| !c.is_control()) {
+                                self.model_query.push_str(ch);
+                            }
+                        }
+                    }
+                }
+            }
+            cx.notify();
+            return;
+        }
+
         let to_design = self.tab == ActiveTab::Settings && self.design_input_focused;
-        let to_mcp = self.tab == ActiveTab::Settings && !to_design && self.mcp_focus > 0;
+        let to_mcp =self.tab == ActiveTab::Settings && !to_design && self.mcp_focus > 0;
         let to_chat = self.tab == ActiveTab::Chat && !to_design && !to_mcp;
         if !to_chat && (mods.control || mods.platform) {
             match key {
@@ -1262,7 +1350,14 @@ impl SynapseApp {
     }
 
     fn render_model_menu(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let (council_mode, direct_vendor, direct_custom_id, direct_model, effort, custom_providers) = {
+        #[derive(Clone)]
+        enum PickItem {
+            Council,
+            Vendor(SubscriptionVendor, String, String, bool), // vendor, model id, label, "show more"
+            Custom(String, String, String), // provider id, provider name, model
+        }
+
+        let (council_mode, direct_vendor, direct_custom_id, direct_model, effort, custom_providers, catalog) = {
             let s = self.shared.lock().unwrap();
             (
                 s.council_mode,
@@ -1271,63 +1366,299 @@ impl SynapseApp {
                 s.direct_model.clone(),
                 s.effort,
                 s.custom_providers.clone(),
+                s.model_catalog.clone(),
             )
         };
 
-        let catalog: &[(&str, SubscriptionVendor, &[&str])] = &[
-            ("OpenAI Codex", SubscriptionVendor::Codex, &["default", "o4-mini", "o3"]),
-            (
-                "Claude Code",
-                SubscriptionVendor::ClaudeCode,
-                &["claude-opus-5-5", "opus", "sonnet", "haiku"],
-            ),
-            (
-                "Antigravity CLI",
-                SubscriptionVendor::AntigravityCli,
-                &[
-                    "gemini-4-neon-medium",
-                    "gemini-4-neon-high",
-                    "gemini-4-carbon-medium",
-                    "gemini-helium-medium",
-                    "gemini-4-hydrogen-medium",
-                ],
-            ),
-        ];
+        // Rail groups: (glyph, title, items). Glyph "" = council icon.
+        let mut groups: Vec<(String, String, Vec<PickItem>)> = vec![(
+            String::new(),
+            "Konsey".to_string(),
+            vec![PickItem::Council],
+        )];
+        for vendor in SubscriptionVendor::all() {
+            let glyph = match vendor {
+                SubscriptionVendor::Codex => "icon:openai",
+                SubscriptionVendor::ClaudeCode => "icon:claude",
+                SubscriptionVendor::AntigravityCli => "icon:antigravity",
+            };
+            let models = catalog.get(&vendor).cloned().unwrap_or_default();
+            groups.push((
+                glyph.to_string(),
+                vendor.title().to_string(),
+                models
+                    .into_iter()
+                    .map(|m| PickItem::Vendor(vendor, m.id, m.label, m.more))
+                    .collect(),
+            ));
+        }
+        for prov in &custom_providers {
+            let glyph = prov
+                .name
+                .chars()
+                .next()
+                .map(|c| c.to_uppercase().to_string())
+                .unwrap_or_else(|| "?".to_string());
+            groups.push((
+                glyph,
+                prov.name.clone(),
+                prov.models
+                    .iter()
+                    .map(|m| PickItem::Custom(prov.id.clone(), prov.name.clone(), m.clone()))
+                    .collect(),
+            ));
+        }
 
-        let mut menu = div()
-            .id("model-picker-menu")
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| this.dismiss_menu("model", cx)))
-            .absolute()
-            .bottom(px(36.0))
-            .right(px(0.0))
-            .w(px(286.0))
-            .max_h(px(380.0))
-            .overflow_y_scroll()
-            .p(px(6.0))
-            .rounded(px(12.0))
-            .bg(ZeronTheme::composer_outer())
-            .border_1()
-            .border_color(ZeronTheme::composer_outer_border())
+        let sel = self.model_group.min(groups.len() - 1);
+        let query = self.model_query.trim().to_lowercase();
+        let searching = !query.is_empty();
+        let label_of = |it: &PickItem| -> String {
+            match it {
+                PickItem::Council => "Konsey Modu (3 Ajan)".to_string(),
+                PickItem::Vendor(_, _, label, _) => label.clone(),
+                PickItem::Custom(_, _, m) => m.clone(),
+            }
+        };
+        let owner_of = |it: &PickItem| -> String {
+            match it {
+                PickItem::Council => "Konsey".to_string(),
+                PickItem::Vendor(v, ..) => v.title().to_string(),
+                PickItem::Custom(_, n, _) => n.clone(),
+            }
+        };
+        let id_of = |it: &PickItem| -> String {
+            match it {
+                PickItem::Council => String::new(),
+                PickItem::Vendor(_, id, ..) => id.clone(),
+                PickItem::Custom(_, _, m) => m.clone(),
+            }
+        };
+        let is_more = |it: &PickItem| matches!(it, PickItem::Vendor(_, _, _, true));
+        let mut items: Vec<PickItem> = if searching {
+            groups
+                .iter()
+                .flat_map(|g| g.2.iter().cloned())
+                .filter(|it| {
+                    label_of(it).to_lowercase().contains(&query)
+                        || id_of(it).to_lowercase().contains(&query)
+                        || owner_of(it).to_lowercase().contains(&query)
+                })
+                .collect()
+        } else {
+            groups[sel].2.clone()
+        };
+        let has_more = !searching && items.iter().any(|it| is_more(it));
+        let show_more_btn = has_more && !self.model_show_more;
+        if show_more_btn {
+            items.retain(|it| !is_more(it));
+        }
+
+        // Left rail
+        let mut rail = div()
+            .w(px(42.0))
+            .py(px(6.0))
             .flex()
             .flex_col()
+            .items_center()
             .gap(px(4.0))
-            .child(
+            .border_r_1()
+            .border_color(ZeronTheme::divider());
+        for (gi, (glyph, _, _)) in groups.iter().enumerate() {
+            let active = !searching && gi == sel;
+            let icon_name: Option<&'static str> = match glyph.as_str() {
+                "" => Some("users"),
+                "icon:openai" => Some("openai"),
+                "icon:claude" => Some("claude"),
+                "icon:antigravity" => Some("antigravity"),
+                _ => None,
+            };
+            let glyph_el = if let Some(icon) = icon_name {
+                lucide(
+                    icon,
+                    16.0,
+                    if active {
+                        gpui::rgb(ZeronTheme::ACCENT_SOFT)
+                    } else {
+                        ZeronTheme::text_secondary().into()
+                    },
+                )
+                .into_any_element()
+            } else {
                 div()
-                    .id("mdl-council-toggle")
-                    .px(px(10.0))
-                    .py(px(7.0))
+                    .text_size(px(13.0))
+                    .text_color(if active {
+                        gpui::rgb(ZeronTheme::ACCENT_SOFT)
+                    } else {
+                        ZeronTheme::text_secondary().into()
+                    })
+                    .child(glyph.clone())
+                    .into_any_element()
+            };
+            rail = rail.child(
+                div()
+                    .id(SharedString::from(format!("mdl-rail-{gi}")))
+                    .relative()
+                    .w(px(32.0))
+                    .h(px(32.0))
                     .rounded(px(8.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
                     .cursor_pointer()
-                    .bg(if council_mode {
-                        ZeronTheme::code_bg()
+                    .bg(if active {
+                        ZeronTheme::tab_pill_bg()
                     } else {
                         gpui::transparent_black().into()
                     })
                     .hover(|el| el.bg(ZeronTheme::hover_bg()))
-                    .on_click(cx.listener(|this, _, _, cx| {
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.model_group = gi;
+                        this.model_show_more = false;
+                        this.model_query.clear();
+                        cx.notify();
+                    }))
+                    .child(glyph_el)
+                    .when(active, |el| {
+                        el.child(
+                            div()
+                                .absolute()
+                                .left(px(-7.0))
+                                .top(px(8.0))
+                                .w(px(2.0))
+                                .h(px(16.0))
+                                .rounded(px(1.0))
+                                .bg(gpui::rgb(ZeronTheme::ACCENT_SOFT)),
+                        )
+                    }),
+            );
+        }
+        rail = rail.child(div().flex_1()).child(
+            div()
+                .id("mdl-rail-add")
+                .w(px(32.0))
+                .h(px(32.0))
+                .rounded(px(8.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .hover(|el| el.bg(ZeronTheme::hover_bg()))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.show_model_menu = false;
+                    this.tab = ActiveTab::Settings;
+                    this.settings_tab = SettingsTab::Providers;
+                    cx.notify();
+                }))
+                .child(lucide("plus", 14.0, ZeronTheme::text_muted())),
+        );
+
+        // Search row
+        let search = div()
+            .h(px(34.0))
+            .px(px(12.0))
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .border_b_1()
+            .border_color(ZeronTheme::divider())
+            .child(lucide("search", 13.0, ZeronTheme::text_muted()))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .text_size(px(12.5))
+                    .child(if self.model_query.is_empty() {
+                        div()
+                            .text_color(ZeronTheme::text_muted())
+                            .child(self.tr("Model ara…", "Search models…"))
+                    } else {
+                        div()
+                            .text_color(ZeronTheme::text_primary())
+                            .child(self.model_query.clone())
+                    })
+                    .child(self.render_caret()),
+            );
+
+        // Model list
+        let mut list = div()
+            .id("model-picker-list")
+            .max_h(px(184.0))
+            .overflow_y_scroll()
+            .p(px(4.0))
+            .flex()
+            .flex_col()
+            .gap(px(2.0));
+        if items.is_empty() {
+            list = list.child(
+                div()
+                    .px(px(10.0))
+                    .py(px(8.0))
+                    .text_size(px(11.5))
+                    .text_color(ZeronTheme::text_muted())
+                    .child(self.tr("Sonuç yok", "No results")),
+            );
+        }
+        for (ii, it) in items.iter().enumerate() {
+            let active = match it {
+                PickItem::Council => council_mode,
+                PickItem::Vendor(v, m, ..) => {
+                    !council_mode
+                        && direct_custom_id.is_none()
+                        && direct_vendor == *v
+                        && direct_model == *m
+                }
+                PickItem::Custom(id, _, m) => {
+                    !council_mode
+                        && direct_custom_id.as_deref() == Some(id.as_str())
+                        && direct_model == *m
+                }
+            };
+            let label = label_of(it);
+            let owner = owner_of(it);
+            let row_icon: Option<&'static str> = match it {
+                PickItem::Council => Some("users"),
+                PickItem::Vendor(SubscriptionVendor::Codex, ..) => Some("openai"),
+                PickItem::Vendor(SubscriptionVendor::ClaudeCode, ..) => Some("claude"),
+                PickItem::Vendor(SubscriptionVendor::AntigravityCli, ..) => Some("antigravity"),
+                PickItem::Custom(..) => None,
+            };
+            let pick = it.clone();
+            list = list.child(
+                div()
+                    .id(SharedString::from(format!("mdl-item-{ii}")))
+                    .px(px(10.0))
+                    .py(px(5.0))
+                    .rounded(px(8.0))
+                    .cursor_pointer()
+                    .bg(if active {
+                        ZeronTheme::active_row_bg()
+                    } else {
+                        gpui::transparent_black().into()
+                    })
+                    .hover(|el| el.bg(ZeronTheme::hover_bg()))
+                    .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         if let Ok(mut s) = this.shared.lock() {
-                            s.council_mode = true;
+                            match &pick {
+                                PickItem::Council => {
+                                    s.council_mode = true;
+                                }
+                                PickItem::Vendor(v, id, label, _) => {
+                                    s.council_mode = false;
+                                    s.direct_custom_id = None;
+                                    s.direct_vendor = *v;
+                                    s.direct_model = id.clone();
+                                    s.status_toast = format!("Model: {} · {label}", v.title());
+                                }
+                                PickItem::Custom(id, name, m) => {
+                                    s.council_mode = false;
+                                    s.direct_custom_id = Some(id.clone());
+                                    s.direct_model = m.clone();
+                                    s.status_toast = format!("Model: {name} · {m}");
+                                }
+                            }
                         }
                         this.show_model_menu = false;
                         cx.notify();
@@ -1335,203 +1666,227 @@ impl SynapseApp {
                     .flex()
                     .items_center()
                     .justify_between()
+                    .gap(px(8.0))
                     .child(
                         div()
-                            .text_size(px(12.0))
-                            .text_color(gpui::rgb(ZeronTheme::ACCENT_SOFT))
-                            .child("Konsey Modu (3 Ajan)"),
+                            .flex()
+                            .items_center()
+                            .gap(px(9.0))
+                            .min_w_0()
+                            .when_some(row_icon, |el, icon| {
+                                el.child(lucide(
+                                    icon,
+                                    14.0,
+                                    if active {
+                                        gpui::rgb(ZeronTheme::ACCENT_SOFT)
+                                    } else {
+                                        ZeronTheme::text_muted().into()
+                                    },
+                                ))
+                            })
+                            .child(
+                                div()
+                                    .text_size(px(12.5))
+                                    .text_color(if active {
+                                        ZeronTheme::text_primary()
+                                    } else {
+                                        ZeronTheme::text_secondary()
+                                    })
+                                    .child(label),
+                            )
+                            .when(searching, |el| {
+                                el.child(
+                                    div()
+                                        .text_size(px(10.0))
+                                        .text_color(ZeronTheme::text_muted())
+                                        .child(owner),
+                                )
+                            }),
                     )
-                    .when(council_mode, |el| {
-                        el.child(
-                            div()
-                                .text_size(px(11.0))
-                                .text_color(gpui::rgb(ZeronTheme::ACCENT_SOFT))
-                                .child("✓"),
-                        )
+                    .when(active, |el| {
+                        el.child(lucide("check", 13.0, gpui::rgb(ZeronTheme::ACCENT_SOFT)))
                     }),
             );
-
-        for (group_name, vendor, models) in catalog {
-            menu = menu.child(
-                div()
-                    .mt(px(4.0))
-                    .px(px(9.0))
-                    .text_size(px(10.0))
-                    .text_color(ZeronTheme::text_muted())
-                    .child(*group_name),
-            );
-            for m in *models {
-                let active = !council_mode
-                    && direct_custom_id.is_none()
-                    && direct_vendor == *vendor
-                    && direct_model == *m;
-                let v = *vendor;
-                let m_str = (*m).to_string();
-                menu = menu.child(
-                    div()
-                        .id(SharedString::from(format!("mdl-{group_name}-{m}")))
-                        .px(px(9.0))
-                        .py(px(5.0))
-                        .rounded(px(7.0))
-                        .cursor_pointer()
-                        .bg(if active {
-                            ZeronTheme::active_row_bg()
-                        } else {
-                            gpui::transparent_black().into()
-                        })
-                        .hover(|el| el.bg(ZeronTheme::hover_bg()))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            if let Ok(mut s) = this.shared.lock() {
-                                s.council_mode = false;
-                                s.direct_custom_id = None;
-                                s.direct_vendor = v;
-                                s.direct_model = m_str.clone();
-                                s.status_toast = format!("Model: {} · {m_str}", v.title());
-                            }
-                            this.show_model_menu = false;
-                            cx.notify();
-                        }))
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .child(
-                            div()
-                                .text_size(px(11.5))
-                                .text_color(if active {
-                                    ZeronTheme::text_primary()
-                                } else {
-                                    ZeronTheme::text_secondary()
-                                })
-                                .child(*m),
-                        )
-                        .when(active, |el| {
-                            el.child(
-                                div()
-                                    .text_size(px(10.5))
-                                    .text_color(gpui::rgb(ZeronTheme::ACCENT_SOFT))
-                                    .child("✓"),
-                            )
-                        }),
-                );
-            }
         }
 
-        for prov in &custom_providers {
-            menu = menu.child(
+        if show_more_btn {
+            list = list.child(
                 div()
-                    .mt(px(4.0))
-                    .px(px(9.0))
-                    .text_size(px(10.0))
-                    .text_color(ZeronTheme::text_muted())
-                    .child(prov.name.clone()),
-            );
-            for (mi, m) in prov.models.iter().enumerate() {
-                let active = !council_mode
-                    && direct_custom_id.as_deref() == Some(prov.id.as_str())
-                    && direct_model == *m;
-                let pid = prov.id.clone();
-                let pname = prov.name.clone();
-                let m_str = m.clone();
-                menu = menu.child(
-                    div()
-                        .id(SharedString::from(format!("mdl-cust-{}-{mi}", prov.id)))
-                        .px(px(9.0))
-                        .py(px(5.0))
-                        .rounded(px(7.0))
-                        .cursor_pointer()
-                        .bg(if active {
-                            ZeronTheme::active_row_bg()
-                        } else {
-                            gpui::transparent_black().into()
-                        })
-                        .hover(|el| el.bg(ZeronTheme::hover_bg()))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            if let Ok(mut s) = this.shared.lock() {
-                                s.council_mode = false;
-                                s.direct_custom_id = Some(pid.clone());
-                                s.direct_model = m_str.clone();
-                                s.status_toast = format!("Model: {pname} · {m_str}");
-                            }
-                            this.show_model_menu = false;
-                            cx.notify();
-                        }))
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .child(
-                            div()
-                                .text_size(px(11.5))
-                                .text_color(if active {
-                                    ZeronTheme::text_primary()
-                                } else {
-                                    ZeronTheme::text_secondary()
-                                })
-                                .child(m.clone()),
-                        )
-                        .when(active, |el| {
-                            el.child(
-                                div()
-                                    .text_size(px(10.5))
-                                    .text_color(gpui::rgb(ZeronTheme::ACCENT_SOFT))
-                                    .child("✓"),
-                            )
-                        }),
-                );
-            }
-        }
-
-        // Effort row
-        let mut eff_row = div()
-            .mt(px(4.0))
-            .pt(px(6.0))
-            .border_t_1()
-            .border_color(ZeronTheme::border())
-            .px(px(4.0))
-            .flex()
-            .items_center()
-            .gap(px(4.0));
-        for (ev, lbl) in [
-            (EffortLevel::Low, "Low"),
-            (EffortLevel::Medium, "Med"),
-            (EffortLevel::High, "High"),
-            (EffortLevel::Max, "Max"),
-        ] {
-            let active = effort == ev;
-            eff_row = eff_row.child(
-                div()
-                    .id(SharedString::from(format!("eff-{lbl}")))
-                    .flex_1()
-                    .py(px(4.0))
-                    .rounded(px(6.0))
+                    .id("mdl-show-more")
+                    .px(px(10.0))
+                    .py(px(5.0))
+                    .rounded(px(8.0))
                     .cursor_pointer()
-                    .bg(if active {
-                        ZeronTheme::code_bg()
-                    } else {
-                        ZeronTheme::input_bg()
-                    })
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_size(px(10.5))
-                    .text_color(if active {
-                        gpui::rgb(ZeronTheme::ACCENT_SOFT)
-                    } else {
-                        ZeronTheme::text_muted()
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .hover(|el| el.bg(ZeronTheme::hover_bg()))
+                    .text_size(px(12.0))
+                    .text_color(ZeronTheme::text_muted())
+                    .on_click(cx.listener(|this, _, _, cx| {
                         cx.stop_propagation();
-                        if let Ok(mut s) = this.shared.lock() {
-                            s.effort = ev;
-                        }
+                        this.model_show_more = true;
                         cx.notify();
                     }))
-                    .child(lbl),
+                    .child(self.tr("Daha fazla göster", "Show more")),
             );
         }
 
-        menu.child(eff_row)
+        // Thinking depth: one compact slider (header + track) instead of a row of pills.
+        let levels = [
+            EffortLevel::Low,
+            EffortLevel::Medium,
+            EffortLevel::High,
+            EffortLevel::Max,
+        ];
+        let eff_idx = levels.iter().position(|l| *l == effort).unwrap_or(1);
+        let frac = |i: usize| i as f32 / 3.0;
+        let eff_label = match effort {
+            EffortLevel::Low => self.tr("Hızlı", "Fast"),
+            EffortLevel::Medium => self.tr("Dengeli", "Balanced"),
+            EffortLevel::High => self.tr("Derin", "Deep"),
+            EffortLevel::Max => self.tr("Maksimum", "Maximum"),
+        };
+        let accent = gpui::rgb(ZeronTheme::ACCENT_SOFT);
+
+        // Invisible hit areas: press or drag across them to pick a level.
+        let mut segs = div().absolute().left(px(0.0)).top(px(0.0)).size_full().flex();
+        for (i, lv) in levels.iter().copied().enumerate() {
+            segs = segs.child(
+                div()
+                    .id(SharedString::from(format!("eff-seg-{i}")))
+                    .flex_1()
+                    .h_full()
+                    .cursor_pointer()
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            if let Ok(mut s) = this.shared.lock() {
+                                s.effort = lv;
+                            }
+                            cx.notify();
+                        }),
+                    )
+                    .on_mouse_move(cx.listener(
+                        move |this, ev: &gpui::MouseMoveEvent, _, cx| {
+                            if ev.pressed_button == Some(gpui::MouseButton::Left) {
+                                if let Ok(mut s) = this.shared.lock() {
+                                    if s.effort != lv {
+                                        s.effort = lv;
+                                        cx.notify();
+                                    }
+                                }
+                            }
+                        },
+                    )),
+            );
+        }
+
+        let mut track = div()
+            .absolute()
+            .left(px(9.0))
+            .right(px(9.0))
+            .top(px(5.0))
+            .h(px(8.0))
+            .rounded(px(4.0))
+            .bg(ZeronTheme::input_bg())
+            .child(
+                div()
+                    .absolute()
+                    .left(px(0.0))
+                    .top(px(0.0))
+                    .h_full()
+                    .w(gpui::relative(frac(eff_idx)))
+                    .rounded(px(4.0))
+                    .bg(accent),
+            );
+        for i in 0..levels.len() {
+            track = track.child(
+                div()
+                    .absolute()
+                    .left(gpui::relative(frac(i)))
+                    .top(px(2.0))
+                    .ml(px(-2.0))
+                    .w(px(4.0))
+                    .h(px(4.0))
+                    .rounded_full()
+                    .bg(if i <= eff_idx {
+                        gpui::rgba(0xffffff66)
+                    } else {
+                        gpui::rgba(0xffffff26)
+                    }),
+            );
+        }
+        track = track.child(
+            div()
+                .absolute()
+                .left(gpui::relative(frac(eff_idx)))
+                .top(px(-5.0))
+                .ml(px(-9.0))
+                .w(px(18.0))
+                .h(px(18.0))
+                .rounded_full()
+                .bg(gpui::white()),
+        );
+
+        let eff_row = div()
+            .px(px(12.0))
+            .py(px(6.0))
+            .border_t_1()
+            .border_color(ZeronTheme::divider())
+            .flex()
+            .flex_col()
+            .gap(px(6.0))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(lucide("zap", 13.0, ZeronTheme::text_muted()))
+                    .child(
+                        div()
+                            .text_size(px(12.5))
+                            .text_color(accent)
+                            .child(eff_label),
+                    )
+                    .child(
+                        div()
+                            .id("eff-reset")
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                cx.stop_propagation();
+                                if let Ok(mut s) = this.shared.lock() {
+                                    s.effort = EffortLevel::Medium;
+                                }
+                                cx.notify();
+                            }))
+                            .child(lucide("rotate-ccw", 13.0, ZeronTheme::text_muted())),
+                    ),
+            )
+            .child(div().relative().h(px(18.0)).child(track).child(segs));
+
+        div()
+            .id("model-picker-menu")
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| this.dismiss_menu("model", cx)))
+            .absolute()
+            .bottom(px(36.0))
+            .right(px(0.0))
+            .w(px(372.0))
+            .rounded(px(12.0))
+            .overflow_hidden()
+            .bg(ZeronTheme::composer_outer())
+            .border_1()
+            .border_color(ZeronTheme::composer_outer_border())
+            .flex()
+            .child(rail)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(search)
+                    .child(list)
+                    .child(eff_row),
+            )
     }
 
     fn active_palette(&self) -> (crate::ui::theme::ThemePalette, u32) {
@@ -2902,6 +3257,9 @@ impl SynapseApp {
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 cx.stop_propagation();
                                                 this.show_model_menu = this.menu_toggle_target("model", this.show_model_menu);
+                                                if this.show_model_menu {
+                                                    this.reset_model_picker();
+                                                }
                                                 this.show_access_menu = false;
                                                 this.show_branch_menu = false;
                                                 cx.notify();
@@ -3818,6 +4176,9 @@ impl SynapseApp {
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 cx.stop_propagation();
                                                 this.show_model_menu = this.menu_toggle_target("model", this.show_model_menu);
+                                                if this.show_model_menu {
+                                                    this.reset_model_picker();
+                                                }
                                                 this.show_access_menu = false;
                                                 this.show_branch_menu = false;
                                                 cx.notify();
@@ -6621,6 +6982,39 @@ impl SynapseApp {
                 })
                 .unwrap_or_else(|| "No official quota API".to_string());
 
+            let vendor = acc.vendor;
+            let action_label = match &acc.state {
+                ConnectionState::CliNotFound => Some(self.tr("Kur", "Install")),
+                ConnectionState::Connected { .. } => Some(self.tr("Çıkış", "Sign out")),
+                ConnectionState::Checking => None,
+                _ => Some(self.tr("Bağla", "Connect")),
+            };
+            let action_btn = action_label.map(|label| {
+                let ready = acc.state.is_ready();
+                div()
+                    .id(SharedString::from(format!("sub-action-{}", vendor.binary_name())))
+                    .h(px(24.0))
+                    .px(px(10.0))
+                    .rounded(px(7.0))
+                    .flex()
+                    .items_center()
+                    .cursor_pointer()
+                    .text_size(px(11.0))
+                    .when(ready, |el| {
+                        el.bg(ZeronTheme::input_bg())
+                            .text_color(ZeronTheme::text_secondary())
+                    })
+                    .when(!ready, |el| {
+                        el.bg(ZeronTheme::tab_pill_bg())
+                            .text_color(ZeronTheme::text_primary())
+                    })
+                    .hover(|el| el.bg(ZeronTheme::hover_bg()))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.run_subscription_action(vendor, cx);
+                    }))
+                    .child(label)
+            });
+
             cards = cards.child(
                 div()
                     .p(px(14.0))
@@ -6660,6 +7054,7 @@ impl SynapseApp {
                                     .text_color(ZeronTheme::text_secondary())
                                     .child(q_text),
                             )
+                            .when_some(action_btn, |el, btn| el.child(btn))
                             .child(
                                 div()
                                     .px(px(8.0))

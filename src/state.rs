@@ -88,6 +88,8 @@ pub struct AppState {
     pub accounts: Vec<SubscriptionAccount>,
     pub custom_providers: Vec<CustomLlmProvider>,
     pub quotas: Vec<VendorQuota>,
+    pub model_catalog: HashMap<SubscriptionVendor, Vec<crate::models::ModelEntry>>,
+    pub models_fetched_at: Option<std::time::Instant>,
     pub council: Vec<CouncilStep>,
     pub active_template: String,
     pub workflow: WorkflowGraph,
@@ -176,6 +178,8 @@ impl AppState {
             accounts,
             custom_providers,
             quotas,
+            model_catalog: crate::models::fallback_all(),
+            models_fetched_at: None,
             council,
             active_template: "default".to_string(),
             workflow,
@@ -582,6 +586,23 @@ pub fn refresh_git_bg(shared: SharedState, rt: &tokio::runtime::Handle) {
     });
 }
 
+/// Re-read each CLI's current model list in the background (at most once per 60 s).
+pub fn refresh_models_bg(shared: SharedState, rt: &tokio::runtime::Handle) {
+    {
+        let mut s = shared.lock().unwrap();
+        if matches!(s.models_fetched_at, Some(t) if t.elapsed() < std::time::Duration::from_secs(60)) {
+            return;
+        }
+        s.models_fetched_at = Some(std::time::Instant::now());
+    }
+    rt.spawn(async move {
+        let catalog = crate::models::fetch_all().await;
+        if let Ok(mut s) = shared.lock() {
+            s.model_catalog = catalog;
+        }
+    });
+}
+
 pub fn refresh_subscriptions_bg(shared: SharedState, rt: &tokio::runtime::Handle) {
     rt.spawn(async move {
         let accounts_snapshot = shared.lock().unwrap().accounts.clone();
@@ -597,6 +618,31 @@ pub fn refresh_subscriptions_bg(shared: SharedState, rt: &tokio::runtime::Handle
             s.accounts = updated;
             sync_quotas_from_local_clis(&mut s.quotas);
             s.update_info = update;
+        }
+    });
+}
+
+/// After a terminal login/install/logout was launched, re-check one vendor every 5 s
+/// (up to 2 minutes) until it reaches the wanted state.
+pub fn watch_vendor_auth_bg(
+    shared: SharedState,
+    rt: &tokio::runtime::Handle,
+    vendor: SubscriptionVendor,
+    reached: fn(&crate::subscriptions::ConnectionState) -> bool,
+) {
+    rt.spawn(async move {
+        for _ in 0..24 {
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+            let state = check_subscription_status(vendor).await;
+            let done = reached(&state);
+            if let Ok(mut s) = shared.lock() {
+                if let Some(acc) = s.accounts.iter_mut().find(|a| a.vendor == vendor) {
+                    acc.state = state;
+                }
+            }
+            if done {
+                break;
+            }
         }
     });
 }
