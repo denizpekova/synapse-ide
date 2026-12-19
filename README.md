@@ -10,6 +10,10 @@ Unify your official CLI subscriptions and OpenAI-compatible LLM APIs inside a fa
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg?style=flat-square)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/denizpekova/synapse-ide?style=flat-square&color=8b73ff)](https://github.com/denizpekova/synapse-ide/releases)
 
+<br />
+
+<img src="assets/preview.jpg" alt="Synapse IDE Preview" width="100%" />
+
 </div>
 
 ## Why
@@ -28,7 +32,7 @@ Developers with official **OpenAI Codex**, **Claude Code**, and **Antigravity CL
 | [`src/quota.rs`](src/quota.rs) | 4-hour and weekly quota tracking per vendor with live Codex CLI rollout log sync and direct links to official provider usage dashboards |
 | [`src/checkpoint.rs`](src/checkpoint.rs) | Local patch checkpoints so applied file edits can be inspected and reverted safely |
 | [`src/updater.rs`](src/updater.rs) | Automatic GitHub Releases update checker and one-click silent installer upgrade with auto-relaunch |
-| [`ui/index.html`](ui/index.html) | Embedded WebView2 / WKWebView / WebKitGTK desktop UI with adaptive themes, split Code & Diff view, live streaming Markdown + tables, copy buttons, and persisted chat history |
+| [`src/ui/`](src/ui/) | Native **GPUI 0.3.0** GPU-accelerated desktop UI with frosted glass translucency, continuous-rounded panels, 5 themes + custom UI editor, Git & Pull Requests, visual Automation workflow canvas, Command Center (`Ctrl+P`), and TR/EN localization |
 
 ## Quick start
 
@@ -49,8 +53,8 @@ Start with [CONTRIBUTING.md](CONTRIBUTING.md) if you want to submit a feature or
 
 | Path | What it is |
 | --- | --- |
-| [`src/main.rs`](src/main.rs) | Native window (`tao`), WebView host (`wry`), custom frame IPC, and taskbar icon setup |
-| [`src/server.rs`](src/server.rs) | Local Axum HTTP API bridging the UI to workspace files, history, council, quotas, and updates |
+| [`src/main.rs`](src/main.rs) | Native GPUI 0.3.0 window setup, frosted glass decorations, and Tokio runtime bootstrap |
+| [`src/state.rs`](src/state.rs) | Thread-safe application state, session history, Git/PR refresh, MCP & custom provider storage |
 | [`src/orchestrator.rs`](src/orchestrator.rs) | Planning gate and autonomous multi-agent revision engine |
 | [`src/providers.rs`](src/providers.rs) | Direct CLI streaming runner (`codex`, `claude`, `agy`) and custom API client |
 | [`src/subscriptions.rs`](src/subscriptions.rs) | Binary discovery, official auth status checks, login/logout, and installer launchers |

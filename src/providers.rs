@@ -1,5 +1,6 @@
 use crate::protocol::{
-    CustomLlmProvider, EffortLevel, OrchestratorEvent, ProviderMode, RunConfig, StepKind,
+    CustomLlmProvider, EffortLevel, OrchestratorEvent, PermissionMode, ProviderMode, RunConfig,
+    StepKind,
 };
 use crate::subscriptions::{build_direct_command, SubscriptionVendor};
 use serde_json::json;
@@ -66,6 +67,607 @@ pub async fn invoke_custom_api(
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .ok_or_else(|| "API boş içerik döndürdü.".to_string())
+}
+
+fn safe_workspace_path(ws: &Path, rel: &str) -> Result<std::path::PathBuf, String> {
+    let trimmed = rel.trim().trim_start_matches(['/', '\\']);
+    if trimmed.is_empty() {
+        return Ok(ws.to_path_buf());
+    }
+    let rel_p = std::path::Path::new(trimmed);
+    for comp in rel_p.components() {
+        if matches!(
+            comp,
+            std::path::Component::ParentDir | std::path::Component::RootDir | std::path::Component::Prefix(_)
+        ) {
+            return Err("Çalışma alanı dışına erişim engellendi.".to_string());
+        }
+    }
+    Ok(ws.join(rel_p))
+}
+
+fn exec_local_tool(
+    ws: &Path,
+    name: &str,
+    args: &serde_json::Value,
+    can_write: bool,
+) -> (String, String) {
+    match name {
+        "list_files" => {
+            let sub = args.get("dir").and_then(|v| v.as_str()).unwrap_or("");
+            let target = match safe_workspace_path(ws, sub) {
+                Ok(p) => p,
+                Err(e) => return (format!("list_files hata: {e}"), e),
+            };
+            let mut items = Vec::new();
+            if let Ok(rd) = std::fs::read_dir(&target) {
+                for entry in rd.flatten().take(120) {
+                    let fname = entry.file_name().to_string_lossy().to_string();
+                    if fname.starts_with('.') || matches!(fname.as_str(), "node_modules" | "target") {
+                        continue;
+                    }
+                    let is_dir = entry.path().is_dir();
+                    items.push(if is_dir { format!("{fname}/") } else { fname });
+                }
+            }
+            items.sort();
+            let label = if sub.is_empty() {
+                "list_files: .".to_string()
+            } else {
+                format!("list_files: {sub}")
+            };
+            (label, items.join("\n"))
+        }
+        "read_file" => {
+            let rel = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
+            let target = match safe_workspace_path(ws, rel) {
+                Ok(p) => p,
+                Err(e) => return (format!("read_file hata: {e}"), e),
+            };
+            match std::fs::read_to_string(&target) {
+                Ok(raw) => {
+                    let body = if raw.chars().count() > 24_000 {
+                        let mut cut: String = raw.chars().take(24_000).collect();
+                        cut.push_str("\n... [kısaltıldı]");
+                        cut
+                    } else {
+                        raw
+                    };
+                    (format!("read_file: {rel}"), body)
+                }
+                Err(e) => (
+                    format!("read_file hata ({rel}): {e}"),
+                    format!("Dosya okunamadı ({rel}): {e}"),
+                ),
+            }
+        }
+        "write_file" => {
+            if !can_write {
+                let msg = "Quest (salt okunur) modunda dosya yazma kapalı.".to_string();
+                return (format!("write_file reddedildi: {msg}"), msg);
+            }
+            let rel = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
+            let content = args.get("content").and_then(|v| v.as_str()).unwrap_or("");
+            let target = match safe_workspace_path(ws, rel) {
+                Ok(p) => p,
+                Err(e) => return (format!("write_file hata: {e}"), e),
+            };
+            if let Some(parent) = target.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            match std::fs::write(&target, content) {
+                Ok(()) => (
+                    format!("write_file: {rel}"),
+                    format!("Kaydedildi: {rel} ({} byte)", content.len()),
+                ),
+                Err(e) => (
+                    format!("write_file hata ({rel}): {e}"),
+                    format!("Dosya yazılamadı ({rel}): {e}"),
+                ),
+            }
+        }
+        "run_command" => {
+            if !can_write {
+                let msg = "Quest (salt okunur) modunda komut çalıştırma kapalı.".to_string();
+                return (format!("run_command reddedildi: {msg}"), msg);
+            }
+            let cmd_str = args.get("command").and_then(|v| v.as_str()).unwrap_or("").trim();
+            if cmd_str.is_empty() {
+                return (
+                    "run_command hata: boş komut".to_string(),
+                    "Komut boş olamaz.".to_string(),
+                );
+            }
+            let mut proc = if cfg!(windows) {
+                let mut c = std::process::Command::new("powershell");
+                c.args(["-NoProfile", "-Command", cmd_str]);
+                #[cfg(windows)]
+                {
+                    use std::os::windows::process::CommandExt;
+                    c.creation_flags(0x0800_0000);
+                }
+                c
+            } else {
+                let mut c = std::process::Command::new("sh");
+                c.args(["-c", cmd_str]);
+                c
+            };
+            proc.current_dir(ws);
+            match proc.output() {
+                Ok(out) => {
+                    let stdout = String::from_utf8_lossy(&out.stdout);
+                    let stderr = String::from_utf8_lossy(&out.stderr);
+                    let combined = if stderr.trim().is_empty() {
+                        stdout.to_string()
+                    } else if stdout.trim().is_empty() {
+                        stderr.to_string()
+                    } else {
+                        format!("{stdout}\n[stderr]\n{stderr}")
+                    };
+                    let trimmed: String = if combined.chars().count() > 12_000 {
+                        let mut cut: String = combined.chars().take(12_000).collect();
+                        cut.push_str("\n... [kısaltıldı]");
+                        cut
+                    } else {
+                        combined
+                    };
+                    let short_cmd: String = cmd_str.chars().take(60).collect();
+                    if out.status.success() {
+                        (
+                            format!("run_command: {short_cmd}"),
+                            if trimmed.trim().is_empty() {
+                                "(çıktı yok, başarılı)".to_string()
+                            } else {
+                                trimmed
+                            },
+                        )
+                    } else {
+                        let code = out.status.code().unwrap_or(-1);
+                        (
+                            format!("run_command failed (exit code {code}): {short_cmd}"),
+                            format!("Exit code {code}:\n{trimmed}"),
+                        )
+                    }
+                }
+                Err(e) => (
+                    format!("run_command hata: {e}"),
+                    format!("Komut çalıştırılamadı: {e}"),
+                ),
+            }
+        }
+        other => (
+            format!("Bilinmeyen araç: {other}"),
+            format!("Bilinmeyen araç: {other}"),
+        ),
+    }
+}
+
+pub async fn invoke_custom_api_with_tools(
+    provider: &CustomLlmProvider,
+    model: &str,
+    effort: EffortLevel,
+    system_prompt: &str,
+    user_prompt: &str,
+    workspace: Option<&Path>,
+    permission_mode: PermissionMode,
+    tx: &mpsc::UnboundedSender<OrchestratorEvent>,
+) -> Result<String, String> {
+    let base = provider.base_url.trim().trim_end_matches('/');
+    if base.is_empty() {
+        return Err("API URL boş.".to_string());
+    }
+    let endpoint = if base.ends_with("/chat/completions") {
+        base.to_string()
+    } else {
+        format!("{base}/chat/completions")
+    };
+
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(300))
+        .build()
+        .map_err(|e| format!("HTTP istemcisi hatası: {e}"))?;
+
+    let can_write = permission_mode != PermissionMode::Quest;
+    let mut tools = vec![
+        json!({
+            "type": "function",
+            "function": {
+                "name": "web_search",
+                "description": "İnternette arama yapar ve özet sonuçları döndürür.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "query": { "type": "string", "description": "Arama sorgusu (ör. qbox ox_lib zones docs)." }
+                    },
+                    "required": ["query"]
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "fetch_url",
+                "description": "Verilen HTTP/HTTPS adresinin içeriğini (dokümantasyon, API yanıtı vb.) okur.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "url": { "type": "string", "description": "Okunacak URL (http:// veya https://)." }
+                    },
+                    "required": ["url"]
+                }
+            }
+        }),
+    ];
+    if workspace.is_some() {
+        tools.push(json!({
+            "type": "function",
+            "function": {
+                "name": "list_files",
+                "description": "Çalışma alanındaki dosya ve klasörleri listeler.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "dir": { "type": "string", "description": "Alt klasör yolu (kök için boş bırak)." }
+                    }
+                }
+            }
+        }));
+        tools.push(json!({
+            "type": "function",
+            "function": {
+                "name": "read_file",
+                "description": "Çalışma alanındaki bir dosyanın içeriğini okur.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "path": { "type": "string", "description": "Okunacak dosyanın göreceli yolu (ör. AI_KURALLAR.md)." }
+                    },
+                    "required": ["path"]
+                }
+            }
+        }));
+        if can_write {
+            tools.push(json!({
+                "type": "function",
+                "function": {
+                    "name": "write_file",
+                    "description": "Çalışma alanında dosya oluşturur veya günceller.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "path": { "type": "string", "description": "Yazılacak dosyanın göreceli yolu." },
+                            "content": { "type": "string", "description": "Dosyanın tam içeriği." }
+                        },
+                        "required": ["path", "content"]
+                    }
+                }
+            }));
+            tools.push(json!({
+                "type": "function",
+                "function": {
+                    "name": "run_command",
+                    "description": "Çalışma alanında PowerShell / Python / shell komutu çalıştırır (ör. python scripti çalıştırma, arama, test).",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "command": { "type": "string", "description": "Çalıştırılacak komut (ör. python -c \"...\" veya dir)." }
+                        },
+                        "required": ["command"]
+                    }
+                }
+            }));
+        }
+    }
+
+    // Automatically load project rules file (AI_KURALLAR.md / CLAUDE.md / AGENTS.md) into system prompt
+    let mut rules_block = String::new();
+    if let Some(ws) = workspace {
+        for rule_name in ["AI_KURALLAR.md", "CLAUDE.md", "AGENTS.md"] {
+            let p = ws.join(rule_name);
+            if p.is_file() {
+                if let Ok(raw) = std::fs::read_to_string(&p) {
+                    let trimmed: String = if raw.chars().count() > 20_000 {
+                        let mut c: String = raw.chars().take(20_000).collect();
+                        c.push_str("\n... [kısaltıldı]");
+                        c
+                    } else {
+                        raw
+                    };
+                    rules_block.push_str(&format!(
+                        "\n\n[PROJE KURALLARI — {rule_name} (HER KODDA VE CEVAPTA ZORUNLU)]\n{trimmed}\n[/PROJE KURALLARI]"
+                    ));
+                    break;
+                }
+            }
+        }
+    }
+
+    let tool_summary = if workspace.is_some() {
+        if can_write {
+            "web_search, fetch_url, list_files, read_file, write_file, run_command"
+        } else {
+            "web_search, fetch_url, list_files, read_file"
+        }
+    } else {
+        "web_search, fetch_url (Not: kullanıcı henüz klasör seçmemiş, dosya işlemi gerekirse sol alttan Select folder ile klasör seçmesini söyle)"
+    };
+
+    let sys_msg = format!(
+        "{system_prompt}{rules_block}\n\nKullanılabilir araçlar: {tool_summary}.\nÖNEMLİ: 'Bekleyin yapacağım' deyip bırakma — bir araç gerekiyorsa HEMEN o aracı çağır. Cevaplarını temiz Türkçe/İngilizce Markdown olarak ver.\n(Reasoning effort: {})",
+        effort.as_flag()
+    );
+
+    let mut messages = vec![
+        json!({ "role": "system", "content": sys_msg }),
+        json!({ "role": "user", "content": user_prompt }),
+    ];
+
+    for _step in 0..8 {
+        let mut req = client.post(&endpoint).json(&json!({
+            "model": model,
+            "messages": messages,
+            "tools": tools,
+            "temperature": 0.2,
+            "options": {
+                "num_ctx": 16384,
+                "temperature": 0.2,
+                "repeat_penalty": 1.1
+            }
+        }));
+        if !provider.api_key.trim().is_empty() {
+            req = req.bearer_auth(provider.api_key.trim());
+        }
+        let resp = req
+            .send()
+            .await
+            .map_err(|e| format!("{} bağlantı hatası: {e}", provider.name))?;
+        let status = resp.status();
+        let body_text = resp
+            .text()
+            .await
+            .map_err(|e| format!("Yanıt okuma hatası: {e}"))?;
+
+        if !status.is_success() {
+            if status.as_u16() == 400 && body_text.to_lowercase().contains("tool") {
+                return invoke_custom_api(provider, model, effort, system_prompt, user_prompt).await;
+            }
+            let snippet: String = body_text.chars().take(240).collect();
+            return Err(format!("{} HTTP {status}: {snippet}", provider.name));
+        }
+
+        let val: serde_json::Value = serde_json::from_str(&body_text)
+            .map_err(|e| format!("JSON ayrıştırma hatası: {e}"))?;
+        let Some(msg) = val.pointer("/choices/0/message") else {
+            return Err("API geçersiz yanıt döndürdü.".to_string());
+        };
+
+        if let Some(tcalls) = msg.get("tool_calls").and_then(|v| v.as_array()) {
+            if !tcalls.is_empty() {
+                messages.push(msg.clone());
+                for tc in tcalls {
+                    let call_id = tc.get("id").and_then(|v| v.as_str()).unwrap_or("call_0");
+                    let fn_name = tc
+                        .pointer("/function/name")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("");
+                    let raw_args = tc.pointer("/function/arguments");
+                    let args_val = match raw_args {
+                        Some(serde_json::Value::String(s)) => {
+                            serde_json::from_str::<serde_json::Value>(s).unwrap_or_else(|_| json!({}))
+                        }
+                        Some(v) => v.clone(),
+                        None => json!({}),
+                    };
+                    let (act_line, tool_out) = match fn_name {
+                        "web_search" => exec_web_search(&client, &args_val).await,
+                        "fetch_url" => exec_fetch_url(&client, &args_val).await,
+                        _ => match workspace {
+                            Some(ws) => exec_local_tool(ws, fn_name, &args_val, can_write),
+                            None => (
+                                format!("{fn_name} hata: klasör seçilmedi"),
+                                "Henüz çalışma klasörü seçilmedi (Select folder).".to_string(),
+                            ),
+                        },
+                    };
+                    let _ = tx.send(OrchestratorEvent::StreamActivity(act_line));
+                    messages.push(json!({
+                        "role": "tool",
+                        "tool_call_id": call_id,
+                        "content": tool_out
+                    }));
+                }
+                continue;
+            }
+        }
+
+        if let Some(content) = msg
+            .get("content")
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+        {
+            if let Some((fn_name, args_val)) = extract_inline_tool_call(&content) {
+                let (act_line, tool_out) = match fn_name.as_str() {
+                    "web_search" => exec_web_search(&client, &args_val).await,
+                    "fetch_url" => exec_fetch_url(&client, &args_val).await,
+                    _ => match workspace {
+                        Some(ws) => exec_local_tool(ws, &fn_name, &args_val, can_write),
+                        None => (
+                            format!("{fn_name} hata: klasör seçilmedi"),
+                            "Henüz çalışma klasörü seçilmedi (Select folder).".to_string(),
+                        ),
+                    },
+                };
+                let _ = tx.send(OrchestratorEvent::StreamActivity(act_line));
+                messages.push(json!({ "role": "assistant", "content": content }));
+                messages.push(json!({
+                    "role": "user",
+                    "content": format!("[Araç Sonucu — {fn_name}]\n{tool_out}\n\nŞimdi okuduğun içeriği anlayıp kullanıcıya doğal ve net bir Markdown yanıtı ver.")
+                }));
+                continue;
+            }
+            return Ok(content);
+        }
+        return Err("API boş içerik döndürdü.".to_string());
+    }
+
+    Err("Araç çağrı limiti (8 adım) aşıldı.".to_string())
+}
+
+fn extract_inline_tool_call(content: &str) -> Option<(String, serde_json::Value)> {
+    let cleaned = content
+        .trim()
+        .trim_start_matches("<tool_call>")
+        .trim_end_matches("</tool_call>")
+        .trim()
+        .trim_start_matches("```json")
+        .trim_start_matches("```")
+        .trim_end_matches("```")
+        .trim();
+    let start = cleaned.find('{')?;
+    let end = cleaned.rfind('}')?;
+    if end <= start {
+        return None;
+    }
+    let val: serde_json::Value = serde_json::from_str(&cleaned[start..=end]).ok()?;
+    let name = val.get("name").and_then(|v| v.as_str())?;
+    if !matches!(
+        name,
+        "list_files" | "read_file" | "write_file" | "run_command" | "web_search" | "fetch_url"
+    ) {
+        return None;
+    }
+    let args = match val.get("arguments") {
+        Some(serde_json::Value::String(s)) => {
+            serde_json::from_str::<serde_json::Value>(s).unwrap_or_else(|_| json!({}))
+        }
+        Some(v) => v.clone(),
+        None => json!({}),
+    };
+    Some((name.to_string(), args))
+}
+
+fn strip_html_tags(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len().min(16_000));
+    let mut in_tag = false;
+    let mut prev_space = false;
+    for ch in raw.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => {
+                in_tag = false;
+                if !prev_space {
+                    out.push(' ');
+                    prev_space = true;
+                }
+            }
+            c if !in_tag => {
+                if c.is_whitespace() {
+                    if !prev_space {
+                        out.push(' ');
+                        prev_space = true;
+                    }
+                } else {
+                    out.push(c);
+                    prev_space = false;
+                }
+            }
+            _ => {}
+        }
+        if out.len() >= 12_000 {
+            break;
+        }
+    }
+    out.trim().to_string()
+}
+
+async fn exec_web_search(
+    client: &reqwest::Client,
+    args: &serde_json::Value,
+) -> (String, String) {
+    let query = args.get("query").and_then(|v| v.as_str()).unwrap_or("").trim();
+    if query.is_empty() {
+        return (
+            "web_search hata: boş sorgu".to_string(),
+            "Arama sorgusu boş olamaz.".to_string(),
+        );
+    }
+    let resp = client
+        .get("https://html.duckduckgo.com/html/")
+        .query(&[("q", query)])
+        .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
+        .send()
+        .await;
+    match resp {
+        Ok(r) if r.status().is_success() => match r.text().await {
+            Ok(html) => {
+                let text = strip_html_tags(&html);
+                let cut: String = text.chars().take(6_000).collect();
+                (format!("web_search: {query}"), cut)
+            }
+            Err(e) => (
+                format!("web_search hata: {e}"),
+                format!("Arama yanıtı okunamadı: {e}"),
+            ),
+        },
+        Ok(r) => (
+            format!("web_search failed (HTTP {})", r.status()),
+            format!("Arama HTTP {} döndürdü.", r.status()),
+        ),
+        Err(e) => (
+            format!("web_search failed: {e}"),
+            format!("İnternet araması başarısız: {e}"),
+        ),
+    }
+}
+
+async fn exec_fetch_url(
+    client: &reqwest::Client,
+    args: &serde_json::Value,
+) -> (String, String) {
+    let url = args.get("url").and_then(|v| v.as_str()).unwrap_or("").trim();
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        return (
+            "fetch_url hata: geçersiz URL".to_string(),
+            "URL http:// veya https:// ile başlamalı.".to_string(),
+        );
+    }
+    match client
+        .get(url)
+        .header("User-Agent", "Synapse-IDE/0.5")
+        .send()
+        .await
+    {
+        Ok(r) => {
+            let status = r.status();
+            match r.text().await {
+                Ok(body) => {
+                    let clean = if body.trim_start().starts_with('<') {
+                        strip_html_tags(&body)
+                    } else {
+                        body
+                    };
+                    let cut: String = clean.chars().take(12_000).collect();
+                    if status.is_success() {
+                        (format!("fetch_url: {url}"), cut)
+                    } else {
+                        (
+                            format!("fetch_url failed (HTTP {status}): {url}"),
+                            format!("HTTP {status}:\n{cut}"),
+                        )
+                    }
+                }
+                Err(e) => (
+                    format!("fetch_url failed: {e}"),
+                    format!("Sayfa okunamadı: {e}"),
+                ),
+            }
+        }
+        Err(e) => (
+            format!("fetch_url failed: {e}"),
+            format!("URL'ye bağlanılamadı: {e}"),
+        ),
+    }
 }
 
 pub async fn fetch_custom_provider_models(
@@ -171,11 +773,12 @@ pub async fn test_custom_provider(provider: &CustomLlmProvider) -> (bool, String
 pub async fn invoke_direct(
     vendor: SubscriptionVendor,
     model: &str,
+    system_prompt: &str,
     user_prompt: &str,
     cfg: &RunConfig,
     stream_tx: &mpsc::UnboundedSender<OrchestratorEvent>,
 ) -> Result<String, String> {
-    let sys = "Kullanıcının mesajına doğrudan, net ve yardımcı şekilde yanıt ver. Kod yazman istenirse temiz ve çalışır kod üret.";
+    let sys = system_prompt;
     match cfg.mode {
         ProviderMode::DemoSimulation => {
             tokio::time::sleep(Duration::from_millis(550)).await;
@@ -201,7 +804,8 @@ pub async fn invoke_direct(
                 .get(&vendor)
                 .map(String::as_str)
                 .unwrap_or_else(|| vendor.default_exec_cmd());
-            let (program, args) = build_cli_args(vendor, base_cmd, model, cfg.effort);
+            let (program, args) =
+                build_cli_args(vendor, base_cmd, model, cfg.effort, cfg.permission_mode);
             run_official_cli_streaming(
                 vendor,
                 &program,
@@ -236,7 +840,8 @@ pub async fn invoke_step(
                 .get(&vendor)
                 .map(String::as_str)
                 .unwrap_or_else(|| vendor.default_exec_cmd());
-            let (program, args) = build_cli_args(vendor, base_cmd, model, cfg.effort);
+            let (program, args) =
+                build_cli_args(vendor, base_cmd, model, cfg.effort, cfg.permission_mode);
             run_official_cli_streaming(
                 vendor,
                 &program,
@@ -256,6 +861,7 @@ fn build_cli_args(
     base_cmd: &str,
     model: &str,
     effort: EffortLevel,
+    permission_mode: PermissionMode,
 ) -> (String, Vec<String>) {
     let tokens: Vec<String> = base_cmd
         .split_whitespace()
@@ -302,11 +908,47 @@ fn build_cli_args(
             if !has_flag(&args, "--skip-git-repo-check") {
                 args.push("--skip-git-repo-check".to_string());
             }
+            if !has_flag(&args, "--sandbox")
+                && !has_flag(&args, "-s")
+                && !has_flag(&args, "--full-auto")
+                && !has_flag(&args, "--dangerously-bypass-approvals-and-sandbox")
+            {
+                match permission_mode {
+                    PermissionMode::FullAccess => {
+                        args.push("--dangerously-bypass-approvals-and-sandbox".to_string());
+                    }
+                    PermissionMode::WorkspaceWrite => {
+                        args.push("--sandbox".to_string());
+                        args.push("workspace-write".to_string());
+                    }
+                    PermissionMode::Quest => {
+                        args.push("--sandbox".to_string());
+                        args.push("read-only".to_string());
+                    }
+                }
+            }
             if !has_flag(&args, "--json") && !has_flag(&args, "-j") {
                 args.push("--json".to_string());
             }
         }
         SubscriptionVendor::ClaudeCode => {
+            if !has_flag(&args, "--permission-mode")
+                && !has_flag(&args, "--dangerously-skip-permissions")
+            {
+                match permission_mode {
+                    PermissionMode::FullAccess => {
+                        args.push("--dangerously-skip-permissions".to_string());
+                    }
+                    PermissionMode::WorkspaceWrite => {
+                        args.push("--permission-mode".to_string());
+                        args.push("acceptEdits".to_string());
+                    }
+                    PermissionMode::Quest => {
+                        args.push("--permission-mode".to_string());
+                        args.push("default".to_string());
+                    }
+                }
+            }
             if !has_flag(&args, "--output-format") {
                 args.push("--output-format".to_string());
                 args.push("stream-json".to_string());
@@ -319,6 +961,11 @@ fn build_cli_args(
             }
         }
         SubscriptionVendor::AntigravityCli => {
+            if permission_mode == PermissionMode::FullAccess
+                && !has_flag(&args, "--dangerously-skip-permissions")
+            {
+                args.push("--dangerously-skip-permissions".to_string());
+            }
             let model_has_effort = m.ends_with("-low")
                 || m.ends_with("-medium")
                 || m.ends_with("-high")
@@ -380,7 +1027,8 @@ async fn run_official_cli_streaming(
         std::process::Stdio::null()
     })
     .stdout(std::process::Stdio::piped())
-    .stderr(std::process::Stdio::piped());
+    .stderr(std::process::Stdio::piped())
+    .kill_on_drop(true);
 
     let mut child = cmd
         .spawn()
@@ -414,6 +1062,11 @@ async fn run_official_cli_streaming(
     let mut streamed_text = String::new();
     let mut fallback_text = String::new();
     let mut saw_delta = false;
+    let mut json_error: Option<String> = None;
+
+    let _ = stream_tx.send(OrchestratorEvent::StreamActivity(format!(
+        "Başlatıldı: {program}"
+    )));
 
     while let Ok(Some(line)) = reader.next_line().await {
         let trimmed = line.trim();
@@ -422,6 +1075,33 @@ async fn run_official_cli_streaming(
         }
 
         if let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) {
+            let is_err_event = matches!(
+                val.get("type").and_then(|t| t.as_str()),
+                Some("error") | Some("turn.failed")
+            );
+            if is_err_event {
+                let msg = val
+                    .get("message")
+                    .or_else(|| val.get("error").and_then(|e| e.get("message")))
+                    .and_then(|m| m.as_str());
+                if let Some(m) = msg {
+                    json_error = Some(m.to_string());
+                }
+                continue;
+            }
+            if let Some(act) = extract_activity(vendor, &val) {
+                let _ = stream_tx.send(OrchestratorEvent::StreamActivity(act));
+            }
+            // A new text block (e.g. after a tool call) must start on its own paragraph.
+            let starts_text_block = val.pointer("/event/type").and_then(|t| t.as_str())
+                == Some("content_block_start")
+                && val.pointer("/event/content_block/type").and_then(|t| t.as_str())
+                    == Some("text");
+            if starts_text_block && !streamed_text.trim().is_empty() && !streamed_text.ends_with("\n\n") {
+                let sep = if streamed_text.ends_with('\n') { "\n" } else { "\n\n" };
+                streamed_text.push_str(sep);
+                let _ = stream_tx.send(OrchestratorEvent::StreamChunk(sep.to_string()));
+            }
             if let Some(delta) = extract_stream_delta(vendor, &val) {
                 saw_delta = true;
                 streamed_text.push_str(&delta);
@@ -429,7 +1109,8 @@ async fn run_official_cli_streaming(
             } else if let Some(full) = extract_final_message(vendor, &val) {
                 if !saw_delta {
                     if !fallback_text.is_empty() {
-                        fallback_text.push('\n');
+                        fallback_text.push_str("\n\n");
+                        let _ = stream_tx.send(OrchestratorEvent::StreamChunk("\n\n".to_string()));
                     }
                     fallback_text.push_str(&full);
                     let _ = stream_tx.send(OrchestratorEvent::StreamChunk(full));
@@ -459,11 +1140,20 @@ async fn run_official_cli_streaming(
     };
 
     if !status.success() {
-        let detail = if !stderr_text.is_empty() {
+        let detail = if let Some(e) = json_error {
+            if stderr_text.is_empty() {
+                e
+            } else {
+                format!("{e}\n{stderr_text}")
+            }
+        } else if !stderr_text.is_empty() {
             stderr_text
         } else {
             final_output
         };
+        if let Some(msg) = friendly_limit_message(vendor, &detail) {
+            return Err(msg);
+        }
         return Err(format!(
             "'{display_cmd}' hata kodu ile çıktı ({:?}): {}",
             status.code(),
@@ -475,6 +1165,91 @@ async fn run_official_cli_streaming(
         return Err(format!("'{display_cmd}' boş yanıt döndürdü."));
     }
     Ok(final_output)
+}
+
+fn extract_activity(vendor: SubscriptionVendor, v: &serde_json::Value) -> Option<String> {
+    if vendor == SubscriptionVendor::AntigravityCli {
+        if v.get("event").and_then(|x| x.as_str()) == Some("step_update") {
+            let su = v.get("step_update")?;
+            let step_type = su.get("step_type").and_then(|x| x.as_str()).unwrap_or("");
+            let state = su.get("state").and_then(|x| x.as_str()).unwrap_or("");
+            if step_type.is_empty() || step_type == "user_input" {
+                return None;
+            }
+            if step_type == "agent_response" {
+                return Some(if state == "DONE" {
+                    "Yanıt hazırlandı".to_string()
+                } else {
+                    "Yanıt yazıyor...".to_string()
+                });
+            }
+            let detail = su
+                .get("tool_name")
+                .or_else(|| su.get("name"))
+                .or_else(|| su.get("summary"))
+                .and_then(|x| x.as_str())
+                .unwrap_or("");
+            if !detail.is_empty() {
+                return Some(format!("[{state}] {step_type}: {detail}"));
+            }
+            return Some(format!("[{state}] {step_type}"));
+        }
+        if let Some(ev) = v.get("event").and_then(|x| x.as_str()) {
+            if ev == "init" {
+                let model = v.pointer("/init/model").and_then(|x| x.as_str()).unwrap_or("");
+                return Some(format!("Oturum açıldı ({model})"));
+            }
+            if ev.contains("permission") {
+                return Some("İzin / onay bekleniyor...".to_string());
+            }
+        }
+    }
+
+    if vendor == SubscriptionVendor::ClaudeCode {
+        if let Some(arr) = v.pointer("/message/content").and_then(|x| x.as_array()) {
+            for item in arr {
+                let t = item.get("type").and_then(|x| x.as_str()).unwrap_or("");
+                if t == "tool_use" {
+                    let name = item.get("name").and_then(|x| x.as_str()).unwrap_or("tool");
+                    return Some(format!("Araç çağrısı: {name}"));
+                }
+                if t == "thinking" {
+                    return Some("Düşünüyor...".to_string());
+                }
+            }
+        }
+    }
+
+    if vendor == SubscriptionVendor::Codex {
+        let ev = v.get("type").and_then(|x| x.as_str()).unwrap_or("");
+        if ev == "item.started" || ev == "item.completed" {
+            let item_type = v.pointer("/item/type").and_then(|x| x.as_str()).unwrap_or("");
+            if !item_type.is_empty() && item_type != "agent_message" {
+                let tag = if ev == "item.started" { "Başladı" } else { "Bitti" };
+                let detail = v
+                    .pointer("/item/command")
+                    .or_else(|| v.pointer("/item/message"))
+                    .or_else(|| v.pointer("/item/error/message"))
+                    .or_else(|| v.pointer("/item/text"))
+                    .and_then(|x| x.as_str())
+                    .map(|s| {
+                        let clean = s.replace('\n', " ");
+                        let t = clean.trim();
+                        if t.chars().count() > 90 {
+                            format!("{}…", t.chars().take(90).collect::<String>())
+                        } else {
+                            t.to_string()
+                        }
+                    });
+                return Some(match detail {
+                    Some(d) if !d.is_empty() => format!("[{tag}] {item_type}: {d}"),
+                    _ => format!("[{tag}] {item_type}"),
+                });
+            }
+        }
+    }
+
+    None
 }
 
 fn extract_stream_delta(vendor: SubscriptionVendor, v: &serde_json::Value) -> Option<String> {
@@ -737,4 +1512,38 @@ async fn simulate_step(
             ))
         }
     }
+}
+
+/// Detects "usage limit reached" style errors and returns a short Turkish message
+/// with the reset time when the CLI provides one.
+fn friendly_limit_message(vendor: SubscriptionVendor, detail: &str) -> Option<String> {
+    let lower = detail.to_lowercase();
+    let is_limit = lower.contains("usage limit")
+        || lower.contains("rate limit")
+        || lower.contains("quota")
+        || lower.contains("limit reached")
+        || lower.contains("limit exceeded");
+    if !is_limit {
+        return None;
+    }
+    let reset = ["try again at ", "try again in ", "resets at ", "resets in ", "reset at ", "reset in "]
+        .iter()
+        .find_map(|key| {
+            lower.find(key).map(|i| {
+                let start = i + key.len();
+                let rest = &detail[start..];
+                let end = rest.find('\n').unwrap_or(rest.len());
+                let mut t = rest[..end].trim().trim_end_matches('.').to_string();
+                if t.is_empty() {
+                    t = rest.trim().to_string();
+                }
+                (key.contains("in "), t)
+            })
+        });
+    let name = format!("{vendor:?}");
+    Some(match reset {
+        Some((true, t)) => format!("{name} limiti doldu. Sıfırlanmaya kalan süre: {t}"),
+        Some((false, t)) => format!("{name} limiti doldu. Sıfırlanma zamanı: {t}"),
+        None => format!("{name} limiti doldu. Sıfırlanma süresi CLI tarafından bildirilmedi."),
+    })
 }

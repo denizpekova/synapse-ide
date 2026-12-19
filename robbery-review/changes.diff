@@ -1,0 +1,481 @@
+--- a/client/fence.lua
++++ b/client/fence.lua
+@@ -41,6 +41,7 @@
+ end
+ 
+ FXRobFenceClient.spawnForgerNpc = function(cfg)
++    cfg = lib.callback.await('fxrob:server:getForgerConfig', false)
+     FXRobFenceClient.clearForgerNpc()
+     if not cfg or cfg.enabled == false or not cfg.npc or not cfg.npc.x then return end
+     local hash = joaat(cfg.npc.model or 'g_m_m_chemwork_01')
+@@ -148,6 +149,10 @@
+     if res and res.message then
+         exports.qbx_core:Notify(res.message, res.ok and 'success' or 'error')
+     end
++    if res and not res.data then
++        FXRobFenceClient.closeForgerMenu()
++        FXRobFenceClient.spawnForgerNpc()
++    end
+     cb({ ok = res and res.ok, data = res and res.data })
+ end)
+ 
+--- a/server/atm.lua
++++ b/server/atm.lua
+@@ -54,8 +54,8 @@
+     end
+ 
+     atmBusy[key] = now
+-    activeAtmBySrc[src] = { key = key, method = mName }
+-    local cfg = FXRobbery.settings.robberies.atm
++    local cfg = FXRobbery.getRobberyCfg('atm', FXRobbery.getLeaderCidBySrc(src)) or {}
++    activeAtmBySrc[src] = { key = key, method = mName, cfg = FXRobbery.deepCopy(cfg) }
+     return true, {
+         duration = cfg.atmDurationMs or 10000,
+         key = key,
+@@ -78,7 +78,7 @@
+     local player = FXRobbery.getPlayerBySrc(src)
+     if not player then return false, 'Oyuncu bulunamadı.' end
+ 
+-    local cfg = FXRobbery.settings.robberies.atm
++    local cfg = session and session.cfg or FXRobbery.getRobberyCfg('atm', FXRobbery.getLeaderCidBySrc(src)) or {}
+     local mName = session and session.method or 'hack'
+     local mCfg = FXRobbery.getAtmMethodCfg(mName) or {}
+     local mult = tonumber(mCfg.cashMultiplier) or 1.0
+--- a/server/chopshop.lua
++++ b/server/chopshop.lua
+@@ -44,6 +44,7 @@
+         hacked = false,
+         stage = 0,
+         startedAt = now,
++        cfgSnapshot = FXRobbery.deepCopy(cfg),
+     }
+ 
+     return true, {
+@@ -102,7 +103,7 @@
+     return {
+         ok = true,
+         plate = sess.plate,
+-        scrapyard = FXRobbery.settings.chopshop.scrapyard,
++        scrapyard = (sess.cfgSnapshot or FXRobbery.settings.chopshop).scrapyard,
+         message = 'Hack başarılı! Araç anahtarını aldın, aracı çöpçü bölgesindeki hurdalığa götür.',
+     }
+ end)
+@@ -152,6 +153,7 @@
+         hacked = true,
+         stage = 0,
+         startedAt = now,
++        cfgSnapshot = FXRobbery.deepCopy(cfg),
+     }
+     FXRobChopServer.unlockAndGiveKeys(src, vehNetId)
+ 
+@@ -181,7 +183,7 @@
+         return { ok = true, stage = st, finished = false }
+     end
+ 
+-    local cfg = FXRobbery.settings.chopshop
++    local cfg = sess.cfgSnapshot or FXRobbery.settings.chopshop
+     activeChops[cid] = nil
+     chopCooldowns[cid] = os.time() + ((tonumber(cfg.cooldownMinutes) or 15) * 60)
+ 
+--- a/server/fence.lua
++++ b/server/fence.lua
+@@ -110,10 +110,12 @@
+ 
+ FXRobFenceServer.buildForgerMenu = function(src)
+     local fg = FXRobbery.settings.forger
+-    if not fg or fg.enabled == false then return nil end
+     local player = FXRobbery.getPlayerBySrc(src)
+     if not player then return nil end
+     local cid = player.PlayerData.citizenid
++    local ord = forgerOrders[cid]
++    if not ord and (not fg or fg.enabled == false) then return nil end
++    fg = fg or {}
+ 
+     local accepted = fg.acceptedItems or { 'antique_vase', 'ancient_relic', 'royal_painting', '10kgoldchain', 'diamond_ring', 'rolex' }
+     local items = {}
+@@ -129,7 +131,6 @@
+         }
+     end
+ 
+-    local ord = forgerOrders[cid]
+     local orderInfo = nil
+     if ord then
+         local left = math.max(0, ord.readyAt - os.time())
+@@ -154,8 +155,21 @@
+     }
+ end
+ 
+-lib.callback.register('fxrob:server:getForgerConfig', function()
+-    return FXRobbery.settings.forger
++FXRobFenceServer.getForgerConfig = function(src)
++    local fg = FXRobbery.settings.forger
++    local player = FXRobbery.getPlayerBySrc(src)
++    local ord = player and player.PlayerData and forgerOrders[player.PlayerData.citizenid]
++    if ord and (not fg or fg.enabled == false) then
++        local cfg = FXRobbery.deepCopy(fg or {})
++        cfg.enabled = true
++        cfg.npc = FXRobbery.deepCopy(ord.npc)
++        return cfg
++    end
++    return fg
++end
++
++lib.callback.register('fxrob:server:getForgerConfig', function(src)
++    return FXRobFenceServer.getForgerConfig(src)
+ end)
+ 
+ lib.callback.register('fxrob:server:getForgerMenu', function(src)
+@@ -211,6 +225,7 @@
+     local delayMin = math.max(1, math.floor(tonumber(fg.craftDelayMinutes) or 10))
+     forgerOrders[cid] = {
+         readyAt = os.time() + (delayMin * 60),
++        npc = FXRobbery.deepCopy(fg.npc),
+         rewardItem = fg.rewardItem or 'heist_bomb',
+         rewardCount = math.max(1, math.floor(tonumber(fg.rewardCount) or 1)),
+     }
+@@ -224,13 +239,13 @@
+ 
+ lib.callback.register('fxrob:server:forgerClaim', function(src)
+     local fg = FXRobbery.settings.forger
+-    if not fg or fg.enabled == false then
+-        return { ok = false, message = 'Kalpazan şu anda çalışmıyor.' }
+-    end
+     local player = FXRobbery.getPlayerBySrc(src)
+     if not player then return { ok = false, message = 'Oyuncu bulunamadı.' } end
+     local cid = player.PlayerData.citizenid
+     local ord = forgerOrders[cid]
++    if not ord and (not fg or fg.enabled == false) then
++        return { ok = false, message = 'Kalpazan şu anda çalışmıyor.' }
++    end
+     if not ord then
+         return { ok = false, message = 'Kalpazanda bekleyen bir bomba siparişin yok.', data = FXRobFenceServer.buildForgerMenu(src) }
+     end
+--- a/server/heists.lua
++++ b/server/heists.lua
+@@ -33,7 +33,7 @@
+         end
+         return
+     end
+-    local rCfg = FXRobbery.settings.robberies[sess.type] or {}
++    local rCfg = sess.rCfgSnapshot or FXRobbery.getRobberyCfg(sess.type, leaderCid) or {}
+     local hud = {
+         active = true,
+         type = sess.type,
+@@ -54,13 +54,16 @@
+     if rType ~= 'jewelry' and rType ~= 'artifact' then
+         return false, 'Geçersiz soygun türü.'
+     end
+-    local hCfg = FXRobHeistServer.getConfig(rType)
++    local preLeaderCid = FXRobbery.getLeaderCidBySrc(src)
++    if not preLeaderCid then return false, 'Oyuncu bulunamadı.' end
++    local hCfg = FXRobbery.getHeistCfg(rType, preLeaderCid)
+     if not hCfg then return false, 'Soygun ayarları bulunamadı.' end
+ 
+     local ok, err = FXRobbery.startContract(src, rType, hCfg.center and vec3(hCfg.center.x, hCfg.center.y, hCfg.center.z) or nil)
+     if not ok then return false, err end
+ 
+     local player = FXRobbery.getPlayerBySrc(src)
++    if not player or not player.PlayerData then return false, 'Oyuncu bulunamadı.' end
+     local leaderCid = FXRobbery.getLeaderCid(player.PlayerData.citizenid)
+     local spots = rType == 'jewelry' and (hCfg.vitrines or {}) or (hCfg.cases or {})
+     local looted = {}
+@@ -77,6 +80,8 @@
+         guardsAlive = gTotal,
+         guardsCleared = gTotal == 0,
+         vaultDone = false,
++        hCfgSnapshot = FXRobbery.deepCopy(hCfg),
++        rCfgSnapshot = FXRobbery.deepCopy(FXRobbery.getRobberyCfg(rType, leaderCid) or {}),
+     }
+ 
+     local payload = {
+@@ -115,7 +120,7 @@
+     sess.looted[i] = true
+     sess.lootedCount = sess.lootedCount + 1
+ 
+-    local hCfg = FXRobHeistServer.getConfig(rType)
++    local hCfg = sess.hCfgSnapshot or FXRobHeistServer.getConfig(rType) or {}
+     local spots = rType == 'jewelry' and (hCfg.vitrines or {}) or (hCfg.cases or {})
+     local spot = spots[i]
+     local pool = rType == 'jewelry' and (hCfg.vitrineLoot or {}) or (hCfg.caseLoot or {})
+@@ -195,7 +200,7 @@
+     sess.vaultDone = true
+     activeHeists[leaderCid] = nil
+ 
+-    local rCfg = FXRobbery.settings.robberies[rType] or {}
++    local rCfg = sess.rCfgSnapshot or FXRobbery.getRobberyCfg(rType, leaderCid) or {}
+     local cMin = tonumber(rCfg.rewardCashMin) or 12000
+     local cMax = math.max(cMin, tonumber(rCfg.rewardCashMax) or 25000)
+     local totalCash = math.random(cMin, cMax)
+@@ -213,7 +218,7 @@
+     FXRobHeistServer.broadcastHud(leaderCid, nil)
+     TriggerClientEvent('fxrob:client:heistAlarm', -1, rType, false)
+ 
+-    local hCfg = FXRobHeistServer.getConfig(rType)
++    local hCfg = sess.hCfgSnapshot or FXRobHeistServer.getConfig(rType)
+     local cleanCenter = hCfg and hCfg.center
+     if cleanCenter and cleanCenter.x then
+         SetTimeout(300000, function()
+--- a/server/house.lua
++++ b/server/house.lua
+@@ -131,7 +131,7 @@
+     local started, sErr = FXRobbery.startContract(src, 'house', house.coords)
+     if not started then return { ok = false, message = sErr or 'Soygun başlatılamadı.' } end
+ 
+-    local rCfg = FXRobbery.settings and FXRobbery.settings.robberies and FXRobbery.settings.robberies.house or {}
++    local rCfg = FXRobbery.getRobberyCfg('house', FXRobbery.getLeaderCidBySrc(src)) or {}
+     local minCash = tonumber(rCfg.rewardCashMin) or 1200
+     local maxCash = math.max(minCash, tonumber(rCfg.rewardCashMax) or 2800)
+     local totalCash = math.random(minCash, maxCash)
+--- a/server/main.lua
++++ b/server/main.lua
+@@ -10,6 +10,42 @@
+ 
+ FXRobbery.getLeaderCid = function(cid)
+     return memberOf[cid] or cid
++end
++
++FXRobbery.getRobberyCfg = function(rType, leaderCid)
++    local entry = leaderCid and byCitizen[leaderCid]
++    if entry and entry.type == rType and entry.cfgSnapshot then
++        return entry.cfgSnapshot
++    end
++    return FXRobbery.settings.robberies[rType]
++end
++
++FXRobbery.getHeistCfg = function(rType, leaderCid)
++    local entry = leaderCid and byCitizen[leaderCid]
++    if entry and entry.type == rType and entry.hCfgSnapshot then
++        return entry.hCfgSnapshot
++    end
++    if rType == 'jewelry' then
++        return FXRobbery.settings.jewelryRobbery
++    elseif rType == 'artifact' then
++        return FXRobbery.settings.artifactRobbery
++    end
++    return nil
++end
++
++FXRobbery.getLeaderCidBySrc = function(src)
++    local player = FXRobbery.getPlayerBySrc(src)
++    if not player or not player.PlayerData then return nil end
++    return FXRobbery.getLeaderCid(player.PlayerData.citizenid)
++end
++
++FXRobbery.getQueueCfg = function(entry)
++    return entry and entry.queueSnapshot or FXRobbery.settings.queue
++end
++
++FXRobbery.getEntryItemName = function(entry, slotKey)
++    local items = entry and entry.itemsSnapshot or FXRobbery.settings.items
++    return items[slotKey] or slotKey
+ end
+ 
+ FXRobbery.getPlayerName = function(player)
+@@ -125,7 +161,7 @@
+     end
+     FXRobbery.removeFromQueue(rType, cid)
+     byCitizen[cid] = nil
+-    if shouldRefund and FXRobbery.settings.queue.refundOnCancel then
++    if shouldRefund and FXRobbery.getQueueCfg(entry).refundOnCancel then
+         local src = FXRobbery.getSourceByCitizen(cid)
+         if src then
+             FXRobbery.refundItems(src, entry.deposited)
+@@ -160,7 +196,7 @@
+             local src = FXRobbery.getSourceByCitizen(cid)
+             if not src then
+                 entry.offlineAt = entry.offlineAt or now
+-                if now - entry.offlineAt >= (FXRobbery.settings.queue.offlineGraceSeconds or 180) then
++                if now - entry.offlineAt >= (FXRobbery.getQueueCfg(entry).offlineGraceSeconds or 180) then
+                     byCitizen[cid] = nil
+                 else
+                     table.insert(q, 1, cid)
+@@ -171,9 +207,9 @@
+                 entry.readyAt = now
+                 entry.token = math.random(100000, 999999)
+                 local token = entry.token
+-                FXRobbery.sendNpcPhoneMessage(src, cid, cfg.label)
+-
+-                local timeoutMs = (FXRobbery.settings.queue.claimTimeoutSeconds or 600) * 1000
++                FXRobbery.sendNpcPhoneMessage(src, cid, (entry.cfgSnapshot and entry.cfgSnapshot.label) or cfg.label)
++
++                local timeoutMs = (FXRobbery.getQueueCfg(entry).claimTimeoutSeconds or 600) * 1000
+                 SetTimeout(timeoutMs, function()
+                     local cur = byCitizen[cid]
+                     if cur and cur.token == token and cur.state == 'ready' then
+@@ -274,7 +310,7 @@
+     local my = byCitizen[leaderCid]
+     local myView = nil
+     if my then
+-        local cfg = FXRobbery.settings.robberies[my.type]
++        local cfg = my.cfgSnapshot or FXRobbery.settings.robberies[my.type]
+         myView = {
+             type = my.type,
+             label = cfg and cfg.label or my.type,
+@@ -351,6 +387,12 @@
+         keyItem = cfg.requireRedCard and FXRobbery.getItemName('redCard') or FXRobbery.getItemName('key'),
+         keyReturned = false,
+         createdAt = os.time(),
++        cfgSnapshot = FXRobbery.deepCopy(cfg),
++        queueSnapshot = FXRobbery.deepCopy(FXRobbery.settings.queue),
++        itemsSnapshot = FXRobbery.deepCopy(FXRobbery.settings.items),
++        hCfgSnapshot = (rType == 'jewelry' or rType == 'artifact')
++            and FXRobbery.deepCopy(rType == 'jewelry' and FXRobbery.settings.jewelryRobbery or FXRobbery.settings.artifactRobbery)
++            or nil,
+     }
+     queues[rType] = queues[rType] or {}
+     queues[rType][#queues[rType] + 1] = cid
+@@ -379,10 +421,10 @@
+     end
+     local refund = not entry.keyReturned
+     if entry.keyReturned then
+-        local keyItem = entry.keyItem or FXRobbery.getItemName('key')
++        local keyItem = entry.keyItem or FXRobbery.getEntryItemName(entry, 'key')
+         exports.ox_inventory:RemoveItem(src, keyItem, 1)
+     end
+-    local cdSec = tonumber(FXRobbery.settings.queue.cancelCooldownSeconds) or 3600
++    local cdSec = tonumber(FXRobbery.getQueueCfg(entry).cancelCooldownSeconds) or 3600
+     cancelCooldowns[cid] = os.time() + cdSec
+     FXRobbery.clearEntry(cid, refund)
+     local cdMin = math.max(1, math.floor(cdSec / 60))
+@@ -400,7 +442,7 @@
+         return false, 'Teslim alınacak hazır soygun anahtarın yok.'
+     end
+ 
+-    local keyItem = entry.keyItem or FXRobbery.getItemName('key')
++    local keyItem = entry.keyItem or FXRobbery.getEntryItemName(entry, 'key')
+     if not exports.ox_inventory:AddItem(src, keyItem, 1) then
+         return false, 'Envanterinde yer yok.'
+     end
+@@ -409,9 +451,10 @@
+     entry.keyReturned = true
+     entry.claimedAt = os.time()
+     local token = entry.token
+-    local cfg = FXRobbery.settings.robberies[entry.type]
+-
+-    local claimedTimeoutSec = tonumber(FXRobbery.settings.queue.claimedTimeoutSeconds) or 600
++    local cfg = entry.cfgSnapshot or FXRobbery.settings.robberies[entry.type]
++    local qCfg = FXRobbery.getQueueCfg(entry)
++
++    local claimedTimeoutSec = tonumber(qCfg.claimedTimeoutSeconds) or 600
+     SetTimeout(claimedTimeoutSec * 1000, function()
+         local cur = byCitizen[cid]
+         if cur and cur.token == token and cur.state == 'claimed' then
+@@ -424,7 +467,7 @@
+         end
+     end)
+ 
+-    local activeTimeoutMs = (FXRobbery.settings.queue.activeTimeoutSeconds or 1800) * 1000
++    local activeTimeoutMs = (qCfg.activeTimeoutSeconds or 1800) * 1000
+     SetTimeout(activeTimeoutMs, function()
+         local cur = byCitizen[cid]
+         if cur and cur.token == token and cur.state == 'active' then
+@@ -456,7 +499,7 @@
+ 
+     if entry.type == 'jewelry' or entry.type == 'artifact' then
+         local crewSrcs = FXRobbery.getCrewSources(cid)
+-        local hCfg = entry.type == 'jewelry' and FXRobbery.settings.jewelryRobbery or FXRobbery.settings.artifactRobbery
++        local hCfg = FXRobbery.getHeistCfg(entry.type, cid)
+         local subTxt = entry.type == 'jewelry'
+             and 'Vangelico Kuyumcuya git ve keypad\'de [E] ile kartı okut (Korumalar içeride!)'
+             or 'Sanat Galerisine git ve PC başında [E] ile Kırmızı Kartla sistemi hackle'
+@@ -500,13 +543,13 @@
+     if entry.state ~= 'claimed' and entry.state ~= 'active' then
+         return false, 'Önce NPC\'ye gidip soygun anahtarını/kartını teslim almalısın.'
+     end
+-    local cfg = FXRobbery.settings.robberies[rType]
++    local cfg = entry.cfgSnapshot or FXRobbery.settings.robberies[rType]
+     if entry.state == 'claimed' then
+         if leaderCid ~= cid then
+             return false, 'Soygunu ekip lideri başlatmalıdır.'
+         end
+         if cfg and (cfg.requireKey or cfg.requireRedCard) then
+-            local keyItem = entry.keyItem or (cfg.requireRedCard and FXRobbery.getItemName('redCard') or FXRobbery.getItemName('key'))
++            local keyItem = entry.keyItem or FXRobbery.getEntryItemName(entry, cfg.requireRedCard and 'redCard' or 'key')
+             local count = exports.ox_inventory:Search(src, 'count', keyItem) or 0
+             if count < 1 then
+                 return false, ('Üzerinde %s bulunmuyor.'):format(FXRobbery.getItemLabel(keyItem))
+@@ -527,9 +570,9 @@
+     local leaderCid = FXRobbery.getLeaderCid(cid)
+     local entry = byCitizen[leaderCid]
+     if entry.state == 'claimed' then
+-        local cfg = FXRobbery.settings.robberies[rType]
+-        if cfg and (cfg.requireKey or cfg.requireRedCard) and FXRobbery.settings.queue.consumeKeyOnStart ~= false then
+-            local keyItem = entry.keyItem or (cfg.requireRedCard and FXRobbery.getItemName('redCard') or FXRobbery.getItemName('key'))
++        local cfg = entry.cfgSnapshot or FXRobbery.settings.robberies[rType]
++        if cfg and (cfg.requireKey or cfg.requireRedCard) and FXRobbery.getQueueCfg(entry).consumeKeyOnStart ~= false then
++            local keyItem = entry.keyItem or FXRobbery.getEntryItemName(entry, cfg.requireRedCard and 'redCard' or 'key')
+             if not exports.ox_inventory:RemoveItem(src, keyItem, 1) then
+                 exports.qbx_core:Notify(src, ('Üzerinde %s bulunmuyor.'):format(FXRobbery.getItemLabel(keyItem)), 'error')
+                 return false, 'Gerekli anahtar/kart bulunmuyor.'
+@@ -552,14 +595,18 @@
+ end
+ 
+ FXRobbery.grantProgressionLoot = function(src, rType)
+-    local cfg = FXRobbery.settings.robberies[rType]
++    local player = FXRobbery.getPlayerBySrc(src)
++    local leaderCid = player and player.PlayerData and FXRobbery.getLeaderCid(player.PlayerData.citizenid) or nil
++    local entry = leaderCid and byCitizen[leaderCid] or nil
++    if entry and entry.type ~= rType then entry = nil end
++    local cfg = FXRobbery.getRobberyCfg(rType, leaderCid)
+     if not cfg or not cfg.rewardItem then return end
+-    local minA = tonumber(cfg.rewardItemMin) or 0
+-    local maxA = tonumber(cfg.rewardItemMax) or minA
++    local minA = math.max(0, math.floor(tonumber(cfg.rewardItemMin) or 0))
++    local maxA = math.max(minA, math.floor(tonumber(cfg.rewardItemMax) or minA))
+     if maxA <= 0 then return end
+     local amount = math.random(minA, maxA)
+     if amount > 0 then
+-        local itemName = FXRobbery.getItemName(cfg.rewardItem)
++        local itemName = FXRobbery.getEntryItemName(entry, cfg.rewardItem)
+         exports.ox_inventory:AddItem(src, itemName, amount)
+     end
+ end
+@@ -620,7 +667,7 @@
+     if memberOf[tCid] or crews[tCid] or byCitizen[tCid] then return false, 'Bu oyuncu zaten başka bir ekipte veya soygunda.' end
+     local limit = 6
+     if byCitizen[lCid] then
+-        local rCfg = FXRobbery.settings.robberies[byCitizen[lCid].type]
++        local rCfg = byCitizen[lCid].cfgSnapshot or FXRobbery.settings.robberies[byCitizen[lCid].type]
+         limit = rCfg and rCfg.maxTeam or 1
+     end
+     if FXRobbery.getCrewSize(lCid) >= limit then
+@@ -685,7 +732,7 @@
+     if not entry then return end
+     entry.offlineAt = os.time()
+     local token = entry.token
+-    local graceMs = (FXRobbery.settings.queue.offlineGraceSeconds or 180) * 1000
++    local graceMs = (FXRobbery.getQueueCfg(entry).offlineGraceSeconds or 180) * 1000
+     SetTimeout(graceMs, function()
+         local cur = byCitizen[cid]
+         if cur and cur.token == token and not FXRobbery.getSourceByCitizen(cid) then
+--- a/server/settings.lua
++++ b/server/settings.lua
+@@ -153,7 +153,7 @@
+ end
+ 
+ FXRobbery.isAdmin = function(src)
+-    return IsPlayerAceAllowed(tostring(src), 'admin') or IsPlayerAceAllowed(tostring(src), 'god')
++    return IsPlayerAceAllowed(tostring(src), 'god')
+ end
+ 
+ FXRobbery.getItemName = function(slotKey)
+--- a/server/store.lua
++++ b/server/store.lua
+@@ -89,7 +89,7 @@
+     if not player then return { ok = false, message = 'Oyuncu bulunamadı.' } end
+ 
+     local cfg = sharedConfig.storeRobbery or {}
+-    local rCfg = FXRobbery.settings and FXRobbery.settings.robberies and FXRobbery.settings.robberies.store or {}
++    local rCfg = FXRobbery.getRobberyCfg('store', FXRobbery.getLeaderCidBySrc(src)) or {}
+     registerCooldowns[rKey] = os.time() + (cfg.registerCooldownSec or 900)
+ 
+     local cMin = tonumber(rCfg.registerCashMin) or cfg.registerCashMin or 600
+@@ -175,7 +175,7 @@
+     if not player then return { ok = false, message = 'Oyuncu bulunamadı.' } end
+ 
+     local cfg = sharedConfig.storeRobbery or {}
+-    local rCfg = FXRobbery.settings and FXRobbery.settings.robberies and FXRobbery.settings.robberies.store or {}
++    local rCfg = FXRobbery.getRobberyCfg('store', FXRobbery.getLeaderCidBySrc(src)) or {}
+     safeCooldowns[safeId] = os.time() + (cfg.safeCooldownSec or 1200)
+     safePins[safeId] = nil
+ 

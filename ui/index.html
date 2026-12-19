@@ -403,6 +403,25 @@
     font-family: var(--font-mono);
     color: var(--text-muted);
   }
+  .live-activity {
+    margin-top: 8px;
+    padding: 8px 10px;
+    border-radius: 9px;
+    background: rgba(0, 0, 0, 0.28);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    color: var(--text-muted);
+  }
+  .live-activity-line {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .live-activity-line:last-child { color: var(--text-secondary); }
   .stream-cursor {
     display: inline-block;
     width: 7px;
@@ -1354,6 +1373,230 @@
     transform-origin: left center;
     transform: scaleX(0);
   }
+
+  .wf-shell {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+  }
+  .wf-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 16px;
+    border-bottom: 1px solid var(--border);
+    background: rgba(16, 17, 24, 0.72);
+    flex-wrap: wrap;
+  }
+  .wf-toolbar-left, .wf-toolbar-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .wf-name-input {
+    background: var(--bg-code);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    color: var(--text-primary);
+    padding: 5px 10px;
+    font-size: 13px;
+    font-weight: 500;
+    min-width: 260px;
+    outline: none;
+  }
+  .wf-body {
+    flex: 1;
+    display: flex;
+    min-height: 0;
+    position: relative;
+  }
+  .wf-canvas-scroll {
+    flex: 1;
+    overflow: auto;
+    position: relative;
+    background-color: #0b0c12;
+    background-image: radial-gradient(rgba(255, 255, 255, 0.08) 1px, transparent 1px);
+    background-size: 22px 22px;
+  }
+  .wf-canvas {
+    position: relative;
+    width: 1760px;
+    height: 760px;
+  }
+  .wf-edges {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+  }
+  .wf-edges path.edge-hit {
+    fill: none;
+    stroke: transparent;
+    stroke-width: 14;
+    pointer-events: stroke;
+    cursor: pointer;
+  }
+  .wf-edges path.edge-line {
+    fill: none;
+    stroke: rgba(255, 255, 255, 0.28);
+    stroke-width: 2;
+  }
+  .wf-edges path.edge-line.approved {
+    stroke: #5fd49d;
+  }
+  .wf-edges path.edge-line.revise {
+    stroke: #e6ad55;
+    stroke-dasharray: 6 5;
+  }
+  .wf-edges path.edge-line.preview {
+    stroke: #7cc0ff;
+    stroke-width: 2.5;
+    stroke-dasharray: 6 5;
+    filter: drop-shadow(0 0 6px rgba(124, 192, 255, 0.7));
+  }
+  .wf-node.link-target {
+    border-color: #7cc0ff;
+    box-shadow: 0 0 0 2px rgba(124, 192, 255, 0.35), 0 12px 28px rgba(0, 0, 0, 0.45);
+  }
+  .wf-node {
+    position: absolute;
+    width: 218px;
+    border-radius: 14px;
+    background: rgba(22, 23, 30, 0.94);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    box-shadow: 0 14px 34px rgba(0, 0, 0, 0.45);
+    padding: 11px 12px;
+    cursor: grab;
+    user-select: none;
+    transition: border-color 0.15s, box-shadow 0.15s;
+  }
+  .wf-node:active { cursor: grabbing; }
+  .wf-node.selected {
+    border-color: rgba(255, 255, 255, 0.48);
+    box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.12), 0 16px 38px rgba(0, 0, 0, 0.55);
+  }
+  .wf-node.state-running {
+    border-color: #7cc0ff;
+    box-shadow: 0 0 0 2px rgba(124, 192, 255, 0.28), 0 0 26px rgba(124, 192, 255, 0.22);
+  }
+  .wf-node.state-done {
+    border-color: #5fd49d;
+    box-shadow: 0 0 0 1px rgba(95, 212, 157, 0.35), 0 14px 34px rgba(0, 0, 0, 0.45);
+  }
+  .wf-node.state-error {
+    border-color: #eb7b84;
+    box-shadow: 0 0 0 1px rgba(235, 123, 132, 0.45);
+  }
+  .wf-node-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    margin-bottom: 5px;
+  }
+  .wf-kind {
+    font-size: 9.5px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    padding: 2px 6px;
+    border-radius: 5px;
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--text-secondary);
+  }
+  .wf-kind.Manager { background: rgba(226, 139, 91, 0.2); color: #f2a274; }
+  .wf-kind.Auditor { background: rgba(100, 217, 166, 0.18); color: #64d9a6; }
+  .wf-kind.Skill { background: rgba(167, 139, 250, 0.2); color: #c4b5fd; }
+  .wf-kind.Trigger { background: rgba(124, 192, 255, 0.18); color: #7cc0ff; }
+  .wf-kind.Output { background: rgba(255, 255, 255, 0.14); color: #f2f2f5; }
+  .wf-node-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-primary);
+    line-height: 1.3;
+    margin-bottom: 4px;
+  }
+  .wf-node-meta {
+    font-size: 11px;
+    font-family: var(--font-mono);
+    color: var(--text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .wf-node-preview {
+    margin-top: 6px;
+    padding-top: 6px;
+    border-top: 1px solid rgba(255, 255, 255, 0.07);
+    font-size: 11px;
+    color: var(--text-secondary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .wf-port {
+    position: absolute;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 15px;
+    height: 15px;
+    border-radius: 50%;
+    background: #1a1b22;
+    border: 2px solid rgba(255, 255, 255, 0.55);
+    cursor: crosshair;
+    z-index: 6;
+    transition: transform 0.12s, background 0.12s, border-color 0.12s;
+  }
+  .wf-port::before {
+    content: "";
+    position: absolute;
+    inset: -8px;
+    border-radius: 50%;
+  }
+  .wf-port:hover { transform: translateY(-50%) scale(1.25); border-color: #fff; background: #fff; }
+  .wf-port.in { left: -8px; }
+  .wf-port.out { right: -8px; }
+  .wf-port.linking { background: #7cc0ff; border-color: #7cc0ff; box-shadow: 0 0 12px #7cc0ff; }
+  .wf-inspector {
+    width: 300px;
+    min-width: 280px;
+    flex-shrink: 0;
+    border-left: 1px solid var(--border);
+    background: rgba(14, 15, 21, 0.92);
+    padding: 14px;
+    overflow-y: auto;
+    overflow-x: hidden;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    box-sizing: border-box;
+  }
+  .wf-inspector .field-input,
+  .wf-inspector .field-textarea,
+  .wf-inspector .mini-select {
+    width: 100%;
+    box-sizing: border-box;
+    min-width: 0;
+  }
+  .wf-inspector label {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 11.5px;
+    color: var(--text-secondary);
+  }
+  .wf-runbar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 16px;
+    border-top: 1px solid var(--border);
+    background: rgba(16, 17, 24, 0.85);
+  }
 </style>
 </head>
 <body class="booting">
@@ -1455,6 +1698,10 @@ SOFTWARE.
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="9" cy="8" r="4"/><path d="M2 21v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2m1-17a4 4 0 0 1 0 8m1 3a5 5 0 0 1 4 5v1"/></svg>
         Konsey & Roller
       </button>
+      <button class="nav-item" id="nav-workflow" onclick="setView('workflow')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="6" height="6" rx="1.5"/><rect x="15" y="4" width="6" height="6" rx="1.5"/><rect x="9" y="14" width="6" height="6" rx="1.5"/><path d="M9 7h6M12 10v4"/></svg>
+        Otomasyon
+      </button>
       <button class="nav-item" id="nav-code" onclick="setView('code')">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
         Kod & Diff
@@ -1527,6 +1774,12 @@ SOFTWARE.
             <span>Konsey Modu</span>
             <span class="toggle-track on" id="council-track"><span class="toggle-thumb"></span></span>
           </button>
+          <select class="mini-select" id="council-template-select" aria-label="Görev şablonu" onchange="applyCouncilTemplate(this.value)" style="padding:4px 8px; font-size:12px;">
+            <option value="default">Yazılım Geliştirme</option>
+            <option value="security-audit">Güvenlik Denetimi</option>
+            <option value="quick-review">Hızlı Kod İnceleme</option>
+            <option value="game-design">Oyun / Tasarım Planlama</option>
+          </select>
           <button class="btn-ghost" id="btn-edit-roles" aria-label="Rolleri düzenle" title="Rolleri düzenle" style="padding:4px 10px; font-size:12px;" onclick="setView('roles')"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h5m4 0h7M4 17h9m4 0h3M9 5h4v4H9zM13 15h4v4h-4z"/></svg></button>
         </div>
       </div>
@@ -1615,6 +1868,45 @@ SOFTWARE.
     </section>
 
     
+    <section class="view" id="view-workflow">
+      <div class="wf-shell">
+        <div class="wf-toolbar">
+          <div class="wf-toolbar-left">
+            <input class="wf-name-input" id="wf-name" type="text" placeholder="Akış adı..." onchange="wfDraft && (wfDraft.name = this.value)" />
+            <span style="font-size:11.5px; color:var(--text-muted);" id="wf-hint">Bağlamak için sağ noktadan (●) sol noktaya (●) tıkla · Çizgiye tıkla: koşul değiştir</span>
+          </div>
+          <div class="wf-toolbar-right">
+            <select class="mini-select" id="wf-template-select" onchange="wfApplyTemplate(this.value)" style="padding:5px 8px; font-size:12px;">
+              <option value="" disabled selected>Şablon yükle…</option>
+              <option value="default">Codex → Opus Yönetici → Sonnet/Haiku</option>
+              <option value="security-audit">Güvenlik Denetimi (Cloudflare Skill)</option>
+            </select>
+            <button class="btn-ghost" onclick="wfAddNode()">+ Düğüm Ekle</button>
+            <button class="btn-ghost" onclick="wfAddSkillNode()">+ Skill Düğümü</button>
+            <button class="btn-ghost" onclick="wfReset()">Sıfırla</button>
+            <button class="btn-white" onclick="wfSave()">Kaydet</button>
+          </div>
+        </div>
+        <div class="wf-body">
+          <div class="wf-canvas-scroll" id="wf-canvas-scroll">
+            <div class="wf-canvas" id="wf-canvas">
+              <svg class="wf-edges" id="wf-edges"></svg>
+              <div id="wf-nodes"></div>
+            </div>
+          </div>
+          <aside class="wf-inspector" id="wf-inspector">
+            <div style="font-size:13px; font-weight:600;">Düğüm Ayarları</div>
+            <div style="font-size:12.5px; color:var(--text-muted);">Düzenlemek için tuvaldeki bir düğüme tıkla.</div>
+          </aside>
+        </div>
+        <div class="wf-runbar">
+          <input class="field-input" id="wf-prompt" style="flex:1;" type="text" placeholder="Otomasyon akışına gönderilecek görev... (Örn: Auth modülünü planla, Opus yönetsin, Sonnet kodlasın)" onkeydown="if(event.key==='Enter') wfRun()" />
+          <button class="btn-ghost" onclick="setView('council')">Akış Çıktısını Gör</button>
+          <button class="btn-white" onclick="wfRun()">▶ Akışı Çalıştır</button>
+        </div>
+      </div>
+    </section>
+
     <section class="view" id="view-roles">
       <div class="page-scroll">
         <div class="page-container">
@@ -2006,11 +2298,15 @@ function setView(v) {
     foldSidebar(window.innerWidth > 1170);
   }
   else if (window.innerWidth <= 1170) foldSidebar(false);
-  ['council', 'roles', 'subs', 'quota', 'settings', 'code'].forEach(id => {
+  ['council', 'roles', 'workflow', 'subs', 'quota', 'settings', 'code'].forEach(id => {
     document.getElementById('view-' + id).classList.toggle('active', id === v);
     const nav = document.getElementById('nav-' + id);
     if (nav) nav.classList.toggle('active', id === v);
   });
+  if (v === 'workflow' && appState) {
+    if (!wfDraft) wfDraft = JSON.parse(JSON.stringify(appState.workflow));
+    wfRender();
+  }
   alignSelection();
   if (v === 'roles' && appState && !rolesRendered) renderRolesEditor(appState.council);
   if (v === 'quota' && appState) renderQuotaPage(appState.quotas);
@@ -2234,6 +2530,14 @@ async function pollState() {
 }
 
 function renderAll(s) {
+  if (currentView === 'workflow') {
+    if (!wfDraft && s.workflow) {
+      wfDraft = JSON.parse(JSON.stringify(s.workflow));
+      wfRender();
+    } else if (s.workflow_states) {
+      wfApplyLiveStates(s.workflow_states);
+    }
+  }
   if (!themeReady && s.theme) {
     useTheme(s.theme);
     themeReady = true;
@@ -2290,6 +2594,11 @@ function renderAll(s) {
   document.querySelector('.council-toggle').setAttribute('aria-checked', s.council_mode);
   document.getElementById('council-track').classList.toggle('on', s.council_mode);
   document.getElementById('btn-edit-roles').style.display = s.council_mode ? 'inline-flex' : 'none';
+  const tplSel = document.getElementById('council-template-select');
+  if (tplSel) {
+    tplSel.style.display = 'inline-block';
+    if (s.active_template && tplSel.value !== s.active_template) tplSel.value = s.active_template;
+  }
   document.getElementById('subbar-effort').textContent = EFFORT_LABELS[s.effort] || 'Orta';
   document.querySelectorAll('.effort-btn').forEach(b => b.classList.toggle('active', b.dataset.ef === s.effort));
   if (s.council_mode) {
@@ -2317,7 +2626,8 @@ function renderAll(s) {
   }
 
   const streamLen = s.streaming_reply && s.streaming_reply.content ? s.streaming_reply.content.length : 0;
-  const renderKey = `${s.messages.length}|${s.can_approve_plan}|${s.latest_patch ? s.latest_patch.target_file : ''}|${s.phase}|${s.council_mode}|${s.is_running}|${streamLen}`;
+  const actLen = s.streaming_reply && s.streaming_reply.activities ? s.streaming_reply.activities.length : 0;
+  const renderKey = `${s.messages.length}|${s.can_approve_plan}|${s.latest_patch ? s.latest_patch.target_file : ''}|${s.phase}|${s.council_mode}|${s.is_running}|${streamLen}|${actLen}`;
   if (renderKey !== lastRenderKey) {
     lastRenderKey = renderKey;
     renderMessages(s);
@@ -2435,6 +2745,8 @@ function renderMessages(s) {
     const sr = s.streaming_reply;
     const tagCls = sr.from_vendor || 'User';
     const secs = runningStartedAt ? Math.max(1, Math.floor((Date.now() - runningStartedAt) / 1000)) : 1;
+    const acts = (sr.activities || []).slice(-5);
+    const actHtml = acts.length ? `<div class="live-activity">${acts.map(a => `<div class="live-activity-line">› ${escapeHtml(a)}</div>`).join('')}</div>` : '';
     html += `<div class="msg-card">
       <div class="msg-head">
         <span class="agent-tag ${tagCls}">${escapeHtml(sr.from_label)}</span>
@@ -2446,6 +2758,7 @@ function renderMessages(s) {
       </div>
       ${formatContent(sr.content, s.messages.length + 1)}
       <span class="stream-cursor"></span>
+      ${actHtml}
     </div>`;
   } else if (s.is_running) {
     let activeName = VENDOR_NAMES[s.direct_vendor] || 'Ajan';
@@ -2463,13 +2776,18 @@ function renderMessages(s) {
         tagCls = st.vendor;
       }
     }
+    const acts = (s.streaming_reply && s.streaming_reply.activities ? s.streaming_reply.activities : []).slice(-6);
+    const actHtml = acts.length ? `<div class="live-activity">${acts.map(a => `<div class="live-activity-line">› ${escapeHtml(a)}</div>`).join('')}</div>` : '';
     const secs = runningStartedAt ? Math.max(1, Math.floor((Date.now() - runningStartedAt) / 1000)) : 1;
-    html += `<div class="typing-card">
-      <div class="typing-dots"><span></span><span></span><span></span></div>
-      <span class="agent-tag ${tagCls}">${escapeHtml(activeName)}</span>
-      <span class="model-tag">${escapeHtml(activeModel)}</span>
-      <span class="typing-text">${escapeHtml(s.phase_label || 'Yazıyor...')}</span>
-      <span class="typing-elapsed" id="typing-elapsed">${secs}sn</span>
+    html += `<div class="typing-card" style="flex-direction:column; align-items:stretch; gap:8px;">
+      <div style="display:flex; align-items:center; gap:12px;">
+        <div class="typing-dots"><span></span><span></span><span></span></div>
+        <span class="agent-tag ${tagCls}">${escapeHtml(activeName)}</span>
+        <span class="model-tag">${escapeHtml(activeModel)}</span>
+        <span class="typing-text">${escapeHtml(s.phase_label || 'Yazıyor...')}</span>
+        <span class="typing-elapsed" id="typing-elapsed">${secs}sn</span>
+      </div>
+      ${actHtml}
     </div>`;
   }
 
@@ -3468,6 +3786,530 @@ document.addEventListener('keydown', e => {
     else foldSidebar(false);
   }
 });
+
+let wfDraft = null;
+let wfSelectedId = null;
+let wfLinkFrom = null;
+let wfDrag = null;
+let wfLinkDrag = null;
+
+const WF_KIND_LABELS = {
+  Trigger: 'GİRİŞ',
+  Manager: 'BAŞ YÖNETİCİ',
+  Agent: 'ÇALIŞAN AJAN',
+  Skill: 'SKILL',
+  Auditor: 'DENETLEYİCİ',
+  Output: 'ÇIKIŞ / PATCH'
+};
+
+function wfRender() {
+  if (!wfDraft) return;
+  const nameEl = document.getElementById('wf-name');
+  if (nameEl && document.activeElement !== nameEl) nameEl.value = wfDraft.name || '';
+  const nodesEl = document.getElementById('wf-nodes');
+  const states = (appState && appState.workflow_states) || {};
+
+  nodesEl.innerHTML = wfDraft.nodes.map(n => {
+    const st = states[n.id];
+    const stateCls = st ? ` state-${st.state}` : '';
+    const selCls = wfSelectedId === n.id ? ' selected' : '';
+    const vendorLabel = n.custom_provider_id
+      ? 'Özel API'
+      : (n.vendor ? (VENDOR_NAMES[n.vendor] || n.vendor) : 'Sistem');
+    const meta = (n.kind === 'Trigger' || n.kind === 'Output')
+      ? (n.kind === 'Trigger' ? 'Kullanıcı mesajı / dosyalar' : 'Diff & Patch görünümü')
+      : (n.kind === 'Skill' && !n.vendor && !n.custom_provider_id
+          ? 'Passthrough · Bağlam Ekle'
+          : `${vendorLabel} · ${n.model || 'default'}`);
+    const previewHtml = st && st.preview ? `<div class="wf-node-preview">${escapeHtml(st.preview)}</div>` : '';
+    const inPort = n.kind !== 'Trigger' ? `<div class="wf-port in" title="Bağlantıyı buraya bırak veya tıkla" onmousedown="event.stopPropagation()" onclick="event.stopPropagation(); wfCompleteLink('${escapeJs(n.id)}')"></div>` : '';
+    const outPort = n.kind !== 'Output' ? `<div class="wf-port out${(wfLinkFrom===n.id || (wfLinkDrag && wfLinkDrag.fromId===n.id))?' linking':''}" title="Başka düğüme sürükle veya tıkla" onmousedown="wfStartLinkDrag(event, '${escapeJs(n.id)}')" onclick="event.stopPropagation(); wfStartLink('${escapeJs(n.id)}')"></div>` : '';
+    return `<div class="wf-node${selCls}${stateCls}" data-nid="${escapeHtml(n.id)}" style="left:${n.x}px; top:${n.y}px;" onmousedown="wfStartDrag(event, '${escapeJs(n.id)}')" onclick="event.stopPropagation(); wfSelectNode('${escapeJs(n.id)}')">
+      ${inPort}
+      <div class="wf-node-head">
+        <span class="wf-kind ${n.kind}">${WF_KIND_LABELS[n.kind] || n.kind}</span>
+      </div>
+      <div class="wf-node-title">${escapeHtml(n.title)}</div>
+      <div class="wf-node-meta">${escapeHtml(meta)}</div>
+      ${previewHtml}
+      ${outPort}
+    </div>`;
+  }).join('');
+
+  wfRenderEdges();
+  wfRenderInspector();
+}
+
+function wfRenderEdges() {
+  if (!wfDraft) return;
+  const svg = document.getElementById('wf-edges');
+  if (!svg) return;
+  const byId = {};
+  for (const n of wfDraft.nodes) byId[n.id] = n;
+  const outHtml = wfDraft.edges.map((e, idx) => {
+    const a = byId[e.from];
+    const b = byId[e.to];
+    if (!a || !b) return '';
+    const x1 = a.x + 218;
+    const y1 = a.y + 44;
+    const x2 = b.x;
+    const y2 = b.y + 44;
+    const dx = Math.max(48, Math.abs(x2 - x1) * 0.45);
+    const minX = Math.min(a.x, b.x);
+    const maxX = Math.max(a.x, b.x) + 218;
+    let maxMidY = Math.max(a.y, b.y);
+    if (e.condition === 'revise') {
+      for (const n of wfDraft.nodes) {
+        if (n.x + 218 > minX && n.x < maxX && n.y > maxMidY) {
+          maxMidY = n.y;
+        }
+      }
+    }
+    const reviseY = maxMidY + 145;
+    const d = e.condition === 'revise'
+      ? `M ${x1} ${y1} C ${x1 + 45} ${reviseY}, ${x2 - 45} ${reviseY}, ${x2} ${y2}`
+      : `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
+    return `<g>
+      <path class="edge-line ${escapeHtml(e.condition)}" d="${d}"></path>
+      <path class="edge-hit" d="${d}" onclick="wfCycleEdge(${idx})" oncontextmenu="event.preventDefault(); wfDeleteEdge(${idx})">
+        <title>${escapeHtml(e.condition)} (Tıkla: koşul değiştir · Sağ tık: sil)</title>
+      </path>
+    </g>`;
+  }).join('');
+  let previewHtml = '';
+  if (wfLinkDrag && byId[wfLinkDrag.fromId]) {
+    const a = byId[wfLinkDrag.fromId];
+    const x1 = a.x + 218;
+    const y1 = a.y + 44;
+    const x2 = wfLinkDrag.curX;
+    const y2 = wfLinkDrag.curY;
+    const dx = Math.max(48, Math.abs(x2 - x1) * 0.45);
+    previewHtml = `<path class="edge-line preview" d="M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}"></path>`;
+  }
+  svg.innerHTML = outHtml + previewHtml;
+}
+
+function wfApplyLiveStates(states) {
+  if (!wfDraft) return;
+  for (const n of wfDraft.nodes) {
+    const el = document.querySelector(`.wf-node[data-nid="${CSS.escape(n.id)}"]`);
+    if (!el) continue;
+    const st = states[n.id];
+    el.classList.remove('state-idle', 'state-running', 'state-done', 'state-error');
+    if (st && st.state) el.classList.add('state-' + st.state);
+    let prev = el.querySelector('.wf-node-preview');
+    if (st && st.preview) {
+      if (!prev) {
+        prev = document.createElement('div');
+        prev.className = 'wf-node-preview';
+        el.appendChild(prev);
+      }
+      prev.textContent = st.preview;
+    } else if (prev) {
+      prev.remove();
+    }
+  }
+}
+
+function wfStartDrag(ev, id) {
+  if (ev.target.classList.contains('wf-port')) return;
+  const node = wfDraft.nodes.find(n => n.id === id);
+  if (!node) return;
+  wfDrag = { id, startX: ev.clientX, startY: ev.clientY, origX: node.x, origY: node.y };
+}
+
+function wfCanvasPoint(ev) {
+  const canvas = document.getElementById('wf-canvas');
+  if (!canvas) return { x: 0, y: 0 };
+  const r = canvas.getBoundingClientRect();
+  return { x: ev.clientX - r.left, y: ev.clientY - r.top };
+}
+
+function wfStartLinkDrag(ev, fromId) {
+  ev.stopPropagation();
+  ev.preventDefault();
+  const pt = wfCanvasPoint(ev);
+  wfLinkDrag = { fromId, startX: ev.clientX, startY: ev.clientY, curX: pt.x, curY: pt.y, moved: false };
+  const hint = document.getElementById('wf-hint');
+  if (hint) hint.textContent = 'Bağlamak istediğin düğümün üstüne veya sol noktasına (●) bırak...';
+}
+
+function wfClearLinkHighlights() {
+  document.querySelectorAll('.wf-node.link-target').forEach(el => el.classList.remove('link-target'));
+}
+
+function wfFindDropTarget(ev, fromId) {
+  const el = document.elementFromPoint(ev.clientX, ev.clientY);
+  const nodeEl = el && el.closest ? el.closest('.wf-node') : null;
+  if (!nodeEl) return null;
+  const targetId = nodeEl.getAttribute('data-nid');
+  if (!targetId || targetId === fromId) return null;
+  const n = wfDraft && wfDraft.nodes.find(x => x.id === targetId);
+  if (!n || n.kind === 'Trigger') return null;
+  return { id: targetId, el: nodeEl };
+}
+
+document.addEventListener('mousemove', ev => {
+  if (wfLinkDrag && wfDraft) {
+    const pt = wfCanvasPoint(ev);
+    wfLinkDrag.curX = pt.x;
+    wfLinkDrag.curY = pt.y;
+    if (Math.hypot(ev.clientX - wfLinkDrag.startX, ev.clientY - wfLinkDrag.startY) > 6) {
+      wfLinkDrag.moved = true;
+    }
+    wfClearLinkHighlights();
+    const target = wfFindDropTarget(ev, wfLinkDrag.fromId);
+    if (target) target.el.classList.add('link-target');
+    wfRenderEdges();
+    return;
+  }
+  if (!wfDrag || !wfDraft) return;
+  const node = wfDraft.nodes.find(n => n.id === wfDrag.id);
+  if (!node) return;
+  node.x = Math.max(10, wfDrag.origX + (ev.clientX - wfDrag.startX));
+  node.y = Math.max(10, wfDrag.origY + (ev.clientY - wfDrag.startY));
+  const el = document.querySelector(`.wf-node[data-nid="${CSS.escape(node.id)}"]`);
+  if (el) { el.style.left = node.x + 'px'; el.style.top = node.y + 'px'; }
+  wfRenderEdges();
+});
+
+document.addEventListener('mouseup', ev => {
+  if (wfLinkDrag) {
+    const drag = wfLinkDrag;
+    wfLinkDrag = null;
+    wfClearLinkHighlights();
+    if (drag.moved) {
+      const target = wfFindDropTarget(ev, drag.fromId);
+      if (target) {
+        wfLinkFrom = drag.fromId;
+        wfCompleteLink(target.id);
+        return;
+      }
+      wfLinkFrom = null;
+      const hint = document.getElementById('wf-hint');
+      if (hint) hint.textContent = 'Bağlamak için sağ noktadan (●) sürükle veya tıkla · Çizgiye tıkla: koşul değiştir';
+      wfRenderEdges();
+      return;
+    }
+    wfRenderEdges();
+  }
+  wfDrag = null;
+});
+
+function wfSelectNode(id) {
+  if (wfLinkFrom && wfLinkFrom !== id) {
+    const target = wfDraft && wfDraft.nodes.find(n => n.id === id);
+    if (target && target.kind !== 'Trigger') {
+      wfCompleteLink(id);
+      return;
+    }
+  }
+  wfSelectedId = id;
+  wfRender();
+}
+
+function wfStartLink(fromId) {
+  wfLinkFrom = wfLinkFrom === fromId ? null : fromId;
+  document.getElementById('wf-hint').textContent = wfLinkFrom
+    ? 'Şimdi hedef düğümün üstüne veya sol noktasına (●) tıkla...'
+    : 'Bağlamak için sağ noktadan (●) sürükle veya tıkla · Çizgiye tıkla: koşul değiştir';
+  wfRender();
+}
+
+function wfCompleteLink(toId) {
+  if (!wfLinkFrom || wfLinkFrom === toId) return;
+  const exists = wfDraft.edges.some(e => e.from === wfLinkFrom && e.to === toId);
+  if (!exists) {
+    wfDraft.edges.push({
+      id: 'e-' + Date.now(),
+      from: wfLinkFrom,
+      to: toId,
+      condition: 'always'
+    });
+    showToast('Bağlantı eklendi.');
+  }
+  wfLinkFrom = null;
+  document.getElementById('wf-hint').textContent = 'Bağlamak için sağ noktadan (●) sürükle veya tıkla · Çizgiye tıkla: koşul değiştir';
+  wfRender();
+}
+
+function wfCycleEdge(idx) {
+  const order = ['always', 'approved', 'revise'];
+  const e = wfDraft.edges[idx];
+  if (!e) return;
+  e.condition = order[(order.indexOf(e.condition) + 1) % order.length];
+  showToast(`Bağlantı koşulu: ${e.condition}`);
+  wfRenderEdges();
+}
+
+function wfDeleteEdge(idx) {
+  wfDraft.edges.splice(idx, 1);
+  showToast('Bağlantı silindi.');
+  wfRenderEdges();
+}
+
+function wfAddNode() {
+  if (!wfDraft) return;
+  const id = 'node-' + Date.now();
+  wfDraft.nodes.push({
+    id,
+    title: 'Yeni Ajan Düğümü',
+    kind: 'Agent',
+    x: 420 + (wfDraft.nodes.length % 4) * 35,
+    y: 120 + (wfDraft.nodes.length % 5) * 45,
+    vendor: 'ClaudeCode',
+    custom_provider_id: null,
+    model: 'sonnet',
+    effort: 'Medium',
+    system_prompt: 'Verilen görevi temiz ve eksiksiz uygula.',
+    skill_source: ''
+  });
+  wfSelectedId = id;
+  wfRender();
+}
+
+function wfAddSkillNode() {
+  if (!wfDraft) return;
+  const id = 'skill-' + Date.now();
+  wfDraft.nodes.push({
+    id,
+    title: 'Yeni Skill (SKILL.md)',
+    kind: 'Skill',
+    x: 560 + (wfDraft.nodes.length % 4) * 35,
+    y: 220 + (wfDraft.nodes.length % 4) * 40,
+    vendor: null,
+    custom_provider_id: null,
+    model: '',
+    effort: 'Medium',
+    system_prompt: '',
+    skill_source: ''
+  });
+  wfSelectedId = id;
+  wfRender();
+}
+
+async function wfFetchSkill() {
+  const node = wfDraft && wfDraft.nodes.find(n => n.id === wfSelectedId);
+  if (!node) return;
+  const srcEl = document.getElementById('wf-skill-source');
+  const source = (srcEl ? srcEl.value : (node.skill_source || '')).trim();
+  if (!source) { showToast('GitHub URL veya dosya yolu gir.'); return; }
+  showToast('Skill içeriği yükleniyor…');
+  const r = await api('/api/skill/load', { source });
+  if (!r || !r.ok) {
+    showToast((r && r.message) || 'Skill yüklenemedi.');
+    return;
+  }
+  node.skill_source = r.source || source;
+  node.system_prompt = r.content || '';
+  if (r.title && (node.title === 'Yeni Skill (SKILL.md)' || !node.title.trim())) {
+    node.title = r.title;
+  }
+  showToast(r.message || 'Skill yüklendi.');
+  wfRender();
+}
+
+async function wfPickSkillFile() {
+  const node = wfDraft && wfDraft.nodes.find(n => n.id === wfSelectedId);
+  if (!node) return;
+  const r = await api('/api/skill/pick', {});
+  if (!r || !r.ok) {
+    if (r && r.message) showToast(r.message);
+    return;
+  }
+  node.skill_source = r.source || '';
+  node.system_prompt = r.content || '';
+  if (r.title && (node.title === 'Yeni Skill (SKILL.md)' || !node.title.trim())) {
+    node.title = r.title;
+  }
+  showToast(r.message || 'Skill dosyası yüklendi.');
+  wfRender();
+}
+
+function wfDeleteNode(id) {
+  wfDraft.nodes = wfDraft.nodes.filter(n => n.id !== id);
+  wfDraft.edges = wfDraft.edges.filter(e => e.from !== id && e.to !== id);
+  wfSelectedId = null;
+  wfRender();
+}
+
+function wfRenderInspector() {
+  const box = document.getElementById('wf-inspector');
+  if (!box || !wfDraft) return;
+  const node = wfDraft.nodes.find(n => n.id === wfSelectedId);
+  if (!node) {
+    box.innerHTML = `<div style="font-size:13px; font-weight:600;">Düğüm Ayarları</div>
+      <div style="font-size:12.5px; color:var(--text-muted);">Düzenlemek için tuvaldeki bir düğüme tıkla.</div>`;
+    return;
+  }
+  const customs = (appState && appState.custom_providers) || [];
+  const sourceVal = node.custom_provider_id ? `custom:${node.custom_provider_id}` : (node.vendor || '');
+  const isSkillNode = node.kind === 'Skill';
+  const isModelNode = node.kind !== 'Trigger' && node.kind !== 'Output' && !isSkillNode;
+  const hasSkillRunner = isSkillNode && Boolean(node.vendor || node.custom_provider_id);
+  const modelList = !node.custom_provider_id && node.vendor ? (MODEL_CATALOG[node.vendor] || []) : [];
+
+  box.innerHTML = `
+    <div style="display:flex; align-items:center; justify-content:space-between;">
+      <strong style="font-size:13px;">Düğüm Ayarları</strong>
+      <button class="btn-ghost" style="padding:3px 8px; font-size:11.5px; color:var(--err-fg);" onclick="wfDeleteNode('${escapeJs(node.id)}')">Sil</button>
+    </div>
+    <label>Başlık
+      <input class="field-input" value="${escapeHtml(node.title)}" onchange="wfUpdateField('title', this.value)" />
+    </label>
+    <label>Düğüm Türü
+      <select class="mini-select" onchange="wfUpdateField('kind', this.value)">
+        <option value="Trigger" ${node.kind==='Trigger'?'selected':''}>Kullanıcı Girişi</option>
+        <option value="Manager" ${node.kind==='Manager'?'selected':''}>Baş Yönetici (Dağıtıcı)</option>
+        <option value="Agent" ${node.kind==='Agent'?'selected':''}>Çalışan Ajan</option>
+        <option value="Skill" ${node.kind==='Skill'?'selected':''}>Skill (SKILL.md)</option>
+        <option value="Auditor" ${node.kind==='Auditor'?'selected':''}>Denetleyici (Kapı / Döngü)</option>
+        <option value="Output" ${node.kind==='Output'?'selected':''}>Çıkış / Patch</option>
+      </select>
+    </label>
+    ${isSkillNode ? `
+      <label>Skill Kaynağı (GitHub URL veya Dosya)
+        <input class="field-input" id="wf-skill-source" placeholder="https://github.com/cloudflare/security-audit-skill" value="${escapeHtml(node.skill_source || '')}" onchange="wfUpdateField('skill_source', this.value)" />
+      </label>
+      <div style="display:flex; gap:6px;">
+        <button class="btn-white" style="flex:1; padding:6px 8px; font-size:12px;" onclick="wfFetchSkill()">İçeriği Çek</button>
+        <button class="btn-ghost" style="flex:1; padding:6px 8px; font-size:12px;" onclick="wfPickSkillFile()">Dosya Seç</button>
+      </div>
+      <label>Çalıştırıcı Model (Opsiyonel)
+        <select class="mini-select" onchange="wfUpdateSource(this.value)">
+          <option value="" ${sourceVal===''?'selected':''}>Sadece Bağlam Ekle (Passthrough)</option>
+          <option value="Codex" ${sourceVal==='Codex'?'selected':''}>OpenAI Codex</option>
+          <option value="ClaudeCode" ${sourceVal==='ClaudeCode'?'selected':''}>Claude Code</option>
+          <option value="AntigravityCli" ${sourceVal==='AntigravityCli'?'selected':''}>Antigravity CLI</option>
+          ${customs.map(c => `<option value="custom:${escapeHtml(c.id)}" ${sourceVal==='custom:'+c.id?'selected':''}>${escapeHtml(c.name)} (API)</option>`).join('')}
+        </select>
+      </label>
+      ${hasSkillRunner ? `
+        <label>Model
+          <input class="field-input" list="wf-model-dl" value="${escapeHtml(node.model)}" onchange="wfUpdateField('model', this.value)" />
+          <datalist id="wf-model-dl">${modelList.map(m => `<option value="${escapeHtml(m)}"></option>`).join('')}</datalist>
+        </label>
+        <label>Efor
+          <select class="mini-select" onchange="wfUpdateField('effort', this.value)">
+            <option value="Low" ${node.effort==='Low'?'selected':''}>Düşük</option>
+            <option value="Medium" ${node.effort==='Medium'?'selected':''}>Orta</option>
+            <option value="High" ${node.effort==='High'?'selected':''}>Yüksek</option>
+            <option value="Max" ${node.effort==='Max'?'selected':''}>Maks</option>
+          </select>
+        </label>
+      ` : ''}
+      <label>Skill Talimatları (SKILL.md)
+        <textarea class="field-textarea" style="min-height:150px;" placeholder="GitHub'dan çek, dosya seç veya talimatları doğrudan yaz..." onchange="wfUpdateField('system_prompt', this.value)">${escapeHtml(node.system_prompt || '')}</textarea>
+      </label>
+    ` : ''}
+    ${isModelNode ? `
+      <label>Sağlayıcı
+        <select class="mini-select" onchange="wfUpdateSource(this.value)">
+          <option value="Codex" ${sourceVal==='Codex'?'selected':''}>OpenAI Codex</option>
+          <option value="ClaudeCode" ${sourceVal==='ClaudeCode'?'selected':''}>Claude Code</option>
+          <option value="AntigravityCli" ${sourceVal==='AntigravityCli'?'selected':''}>Antigravity CLI</option>
+          ${customs.map(c => `<option value="custom:${escapeHtml(c.id)}" ${sourceVal==='custom:'+c.id?'selected':''}>${escapeHtml(c.name)} (API)</option>`).join('')}
+        </select>
+      </label>
+      <label>Model
+        <input class="field-input" list="wf-model-dl" value="${escapeHtml(node.model)}" onchange="wfUpdateField('model', this.value)" />
+        <datalist id="wf-model-dl">${modelList.map(m => `<option value="${escapeHtml(m)}"></option>`).join('')}</datalist>
+      </label>
+      <label>Efor
+        <select class="mini-select" onchange="wfUpdateField('effort', this.value)">
+          <option value="Low" ${node.effort==='Low'?'selected':''}>Düşük</option>
+          <option value="Medium" ${node.effort==='Medium'?'selected':''}>Orta</option>
+          <option value="High" ${node.effort==='High'?'selected':''}>Yüksek</option>
+          <option value="Max" ${node.effort==='Max'?'selected':''}>Maks</option>
+        </select>
+      </label>
+      <label>Rol Talimatı (System Prompt)
+        <textarea class="field-textarea" style="min-height:110px;" onchange="wfUpdateField('system_prompt', this.value)">${escapeHtml(node.system_prompt)}</textarea>
+      </label>
+    ` : ''}
+  `;
+}
+
+function wfUpdateField(field, val) {
+  const node = wfDraft && wfDraft.nodes.find(n => n.id === wfSelectedId);
+  if (!node) return;
+  node[field] = val;
+  wfRender();
+}
+
+function wfUpdateSource(val) {
+  const node = wfDraft && wfDraft.nodes.find(n => n.id === wfSelectedId);
+  if (!node) return;
+  if (!val) {
+    node.custom_provider_id = null;
+    node.vendor = null;
+    node.model = '';
+  } else if (val.startsWith('custom:')) {
+    node.custom_provider_id = val.slice(7);
+    node.vendor = null;
+    const cp = (appState.custom_providers || []).find(p => p.id === node.custom_provider_id);
+    if (cp && cp.models && cp.models.length) node.model = cp.models[0];
+  } else {
+    node.custom_provider_id = null;
+    node.vendor = val;
+    node.model = (MODEL_CATALOG[val] && MODEL_CATALOG[val][0]) || 'default';
+  }
+  wfRender();
+}
+
+async function wfSave() {
+  if (!wfDraft) return;
+  const r = await api('/api/workflow/save', wfDraft);
+  showToast(r.message);
+  pollState();
+}
+
+async function wfReset() {
+  const r = await api('/api/workflow/reset', {});
+  showToast(r.message);
+  wfDraft = null;
+  wfSelectedId = null;
+  await pollState();
+  if (appState && appState.workflow) {
+    wfDraft = JSON.parse(JSON.stringify(appState.workflow));
+    wfRender();
+  }
+}
+
+async function applyCouncilTemplate(id) {
+  if (!id) return;
+  const r = await api('/api/council/template', { id });
+  showToast(r.message);
+  rolesRendered = false;
+  await pollState();
+  if (currentView === 'roles' && appState) renderRolesEditor(appState.council);
+}
+
+async function wfApplyTemplate(id) {
+  if (!id) return;
+  const r = await api('/api/workflow/template', { id });
+  showToast(r.message);
+  wfDraft = null;
+  wfSelectedId = null;
+  await pollState();
+  if (appState && appState.workflow) {
+    wfDraft = JSON.parse(JSON.stringify(appState.workflow));
+    wfRender();
+  }
+  const sel = document.getElementById('wf-template-select');
+  if (sel) sel.selectedIndex = 0;
+}
+
+async function wfRun() {
+  const prompt = (document.getElementById('wf-prompt').value || '').trim();
+  if (!prompt) { showToast('Akışı başlatmak için bir görev yaz.'); return; }
+  await wfSave();
+  const mode = document.getElementById('mode-select').value;
+  const max_rounds = parseInt(document.getElementById('rounds-select').value, 10) || 3;
+  const r = await api('/api/workflow/run', { prompt, mode, max_rounds });
+  showToast(r.message);
+  pollState();
+}
 
 const BOOT_DURATION_MS = 4800;
 const bootStartAt = performance.now();

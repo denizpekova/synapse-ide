@@ -88,6 +88,99 @@ impl CouncilStep {
             },
         ]
     }
+
+    pub fn template_by_id(id: &str) -> Vec<Self> {
+        match id {
+            "security-audit" => vec![
+                Self {
+                    id: "planner".to_string(),
+                    kind: StepKind::Planner,
+                    role_title: "Keşif & Tehdit Sınırı (Recon)".to_string(),
+                    vendor: SubscriptionVendor::Codex,
+                    model: "default".to_string(),
+                    system_prompt: "Cloudflare security-audit-skill Faz 1 (Reconnaissance): Mimariyi, giriş noktalarını, güven sınırlarını (trust boundaries) ve denetim kapsam listesini (coverage ledger) çıkar. Henüz bulgu iddia etme; keşif planını sunup onay bekle.".to_string(),
+                    enabled: true,
+                },
+                Self {
+                    id: "implementer".to_string(),
+                    kind: StepKind::Implementer,
+                    role_title: "Zafiyet Avcısı (Hunting)".to_string(),
+                    vendor: SubscriptionVendor::ClaudeCode,
+                    model: "opus".to_string(),
+                    system_prompt: "Cloudflare security-audit-skill Faz 2 (Coverage-Led Hunting): Her birimi tek tek inceleyip injection, auth/authz bypass, SSRF, path traversal, race condition ve secret sızıntısı gibi aday bulguları kaynak satır kanıtıyla listele.".to_string(),
+                    enabled: true,
+                },
+                Self {
+                    id: "auditor".to_string(),
+                    kind: StepKind::Auditor,
+                    role_title: "Bağımsız Doğrulayıcı & Rapor".to_string(),
+                    vendor: SubscriptionVendor::AntigravityCli,
+                    model: "gemini-4-neon-medium".to_string(),
+                    system_prompt: "Cloudflare security-audit-skill Faz 3-6 (Candidate Validation & Reporting): Her adayı kaynak koddan bağımsız doğrula ve yanlış pozitifleri çürütmeye çalış. Kanıt eksikse ilk satırda `VERDICT: REVISE` yaz; tüm bulgular kanıtlandıysa `VERDICT: APPROVED` yazıp özet güvenlik raporunu sun.".to_string(),
+                    enabled: true,
+                },
+            ],
+            "quick-review" => vec![
+                Self {
+                    id: "planner".to_string(),
+                    kind: StepKind::Planner,
+                    role_title: "Risk & Özet".to_string(),
+                    vendor: SubscriptionVendor::Codex,
+                    model: "default".to_string(),
+                    system_prompt: "Değişiklikleri hızlıca özetle, riskli noktaları ve kontrol edilmesi gereken 3 ana başlığı çıkar.".to_string(),
+                    enabled: true,
+                },
+                Self {
+                    id: "implementer".to_string(),
+                    kind: StepKind::Implementer,
+                    role_title: "Hızlı Refaktör".to_string(),
+                    vendor: SubscriptionVendor::ClaudeCode,
+                    model: "sonnet".to_string(),
+                    system_prompt: "Minimum değişiklikle kodu temizle, gereksiz karmaşıklığı azalt ve patch olarak ver (`TARGET_FILE:`).".to_string(),
+                    enabled: true,
+                },
+                Self {
+                    id: "auditor".to_string(),
+                    kind: StepKind::Auditor,
+                    role_title: "Hızlı Kontrol".to_string(),
+                    vendor: SubscriptionVendor::AntigravityCli,
+                    model: "gemini-4-hydrogen-medium".to_string(),
+                    system_prompt: "Refaktörün davranış değiştirip değiştirmediğini kontrol et. Sorun yoksa `VERDICT: APPROVED`, varsa `VERDICT: REVISE` yaz.".to_string(),
+                    enabled: true,
+                },
+            ],
+            "game-design" => vec![
+                Self {
+                    id: "planner".to_string(),
+                    kind: StepKind::Planner,
+                    role_title: "GDD & Oyun Döngüsü".to_string(),
+                    vendor: SubscriptionVendor::AntigravityCli,
+                    model: "gemini-4-neon-medium".to_string(),
+                    system_prompt: "Oyuncu deneyimi, temel döngü, ekonomi ve MVP kapsamını netleştir; eksik kararları sor ve onay için kısa bir GDD taslağı sun.".to_string(),
+                    enabled: true,
+                },
+                Self {
+                    id: "implementer".to_string(),
+                    kind: StepKind::Implementer,
+                    role_title: "Sistem Mimarisi".to_string(),
+                    vendor: SubscriptionVendor::ClaudeCode,
+                    model: "opus".to_string(),
+                    system_prompt: "Onaylanan GDD'yi veri yapıları, sahneler ve teknik modüllere ayırıp uygulanabilir iskelet kodu üret.".to_string(),
+                    enabled: true,
+                },
+                Self {
+                    id: "auditor".to_string(),
+                    kind: StepKind::Auditor,
+                    role_title: "Teknik & Denge Denetimi".to_string(),
+                    vendor: SubscriptionVendor::Codex,
+                    model: "default".to_string(),
+                    system_prompt: "Performans, mobil ergonomisi ve oyun dengesi açısından kritik açıkları denetle (`VERDICT: APPROVED` veya `VERDICT: REVISE`).".to_string(),
+                    enabled: true,
+                },
+            ],
+            _ => Self::default_council(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -127,6 +220,8 @@ pub struct AgentMessage {
     pub round: u32,
     pub timestamp: String,
     pub content: String,
+    #[serde(default)]
+    pub activities: Vec<String>,
 }
 
 impl AgentMessage {
@@ -148,6 +243,7 @@ impl AgentMessage {
             round,
             timestamp: Local::now().format("%H:%M:%S").to_string(),
             content: content.into(),
+            activities: Vec::new(),
         }
     }
 }
@@ -185,6 +281,37 @@ impl PipelinePhase {
             self,
             Self::Responding | Self::Consulting | Self::Implementing | Self::Auditing
         )
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PermissionMode {
+    FullAccess,
+    WorkspaceWrite,
+    Quest,
+}
+
+impl Default for PermissionMode {
+    fn default() -> Self {
+        Self::FullAccess
+    }
+}
+
+impl PermissionMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::FullAccess => "Full Access",
+            Self::WorkspaceWrite => "Workspace",
+            Self::Quest => "Quest",
+        }
+    }
+
+    pub fn desc(self) -> &'static str {
+        match self {
+            Self::FullAccess => "Sormadan dosya düzenler ve komut çalıştırır",
+            Self::WorkspaceWrite => "Sadece çalışma alanı içinde düzenleme yapar",
+            Self::Quest => "Değişiklik yapmadan önce onay / salt-okunur",
+        }
     }
 }
 
@@ -227,6 +354,7 @@ pub struct StreamingReply {
     pub from_vendor: Option<SubscriptionVendor>,
     pub model: Option<String>,
     pub content: String,
+    pub activities: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -238,6 +366,7 @@ pub enum OrchestratorEvent {
         model: Option<String>,
     },
     StreamChunk(String),
+    StreamActivity(String),
     StreamClear,
     Message(AgentMessage),
     PatchReady(ProposedPatch),
@@ -252,6 +381,7 @@ pub struct RunConfig {
     pub active_file_content: String,
     pub max_rounds: u32,
     pub mode: ProviderMode,
+    pub permission_mode: PermissionMode,
     pub effort: EffortLevel,
     pub council: Vec<CouncilStep>,
     pub exec_cmds: HashMap<SubscriptionVendor, String>,

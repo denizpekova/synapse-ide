@@ -11,6 +11,7 @@ use crate::subscriptions::{
     ConnectionState, SubscriptionAccount, SubscriptionVendor,
 };
 use crate::updater::{check_github_release, download_and_launch_installer, UpdateInfo};
+use crate::workflow::{run_workflow, NodeRunStatus, WorkflowGraph};
 use axum::{
     extract::State,
     response::Html,
@@ -53,6 +54,9 @@ pub struct AppState {
     pub custom_providers: Vec<CustomLlmProvider>,
     pub quotas: Vec<VendorQuota>,
     pub council: Vec<CouncilStep>,
+    pub active_template: String,
+    pub workflow: WorkflowGraph,
+    pub workflow_states: HashMap<String, NodeRunStatus>,
     pub user: UserAccount,
     pub update_info: UpdateInfo,
     pub status_toast: String,
@@ -83,6 +87,7 @@ impl AppState {
         let user = load_json_config("account.json").unwrap_or_default();
         let custom_providers = load_json_config("custom_providers.json").unwrap_or_default();
         let sessions = load_json_config("history.json").unwrap_or_default();
+        let workflow = load_json_config("workflow.json").unwrap_or_else(WorkflowGraph::default_template);
         let quotas = load_quotas();
 
         Self {
@@ -112,6 +117,9 @@ impl AppState {
             custom_providers,
             quotas,
             council,
+            active_template: "default".to_string(),
+            workflow,
+            workflow_states: HashMap::new(),
             user,
             update_info: UpdateInfo::default(),
             status_toast: "Hazır".to_string(),
@@ -208,6 +216,9 @@ struct StateSnapshot {
     custom_providers: Vec<CustomLlmProvider>,
     quotas: Vec<VendorQuota>,
     council: Vec<CouncilStep>,
+    active_template: String,
+    workflow: WorkflowGraph,
+    workflow_states: HashMap<String, NodeRunStatus>,
     user: UserAccount,
     update_info: UpdateInfo,
     status_toast: String,
@@ -333,6 +344,7 @@ pub async fn start_local_server(shared: SharedState) -> u16 {
         .route("/api/patch/apply", post(apply_patch))
         .route("/api/council/update", post(update_council))
         .route("/api/council/reset", post(reset_council))
+        .route("/api/council/template", post(apply_council_template))
         .route("/api/account/signin", post(account_signin))
         .route("/api/account/signout", post(account_signout))
         .route("/api/subscriptions/refresh", post(refresh_subscriptions))
@@ -350,6 +362,12 @@ pub async fn start_local_server(shared: SharedState) -> u16 {
         .route("/api/custom-providers/fetch-models", post(fetch_models_api))
         .route("/api/update/check", post(check_update_api))
         .route("/api/update/install", post(install_update_api))
+        .route("/api/workflow/save", post(save_workflow_api))
+        .route("/api/workflow/reset", post(reset_workflow_api))
+        .route("/api/workflow/template", post(apply_workflow_template_api))
+        .route("/api/workflow/run", post(run_workflow_api))
+        .route("/api/skill/load", post(load_skill_api))
+        .route("/api/skill/pick", post(pick_skill_file_api))
         .with_state(shared);
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -415,6 +433,9 @@ async fn get_state(State(shared): State<SharedState>) -> Json<StateSnapshot> {
         custom_providers: s.custom_providers.clone(),
         quotas: s.quotas.clone(),
         council: s.council.clone(),
+        active_template: s.active_template.clone(),
+        workflow: s.workflow.clone(),
+        workflow_states: s.workflow_states.clone(),
         user: s.user.clone(),
         update_info: s.update_info.clone(),
         status_toast: s.status_toast.clone(),
@@ -634,11 +655,22 @@ fn spawn_event_bridge(shared: SharedState, mut rx: mpsc::UnboundedReceiver<Orche
                         from_vendor,
                         model,
                         content: String::new(),
+                        activities: Vec::new(),
                     });
                 }
                 OrchestratorEvent::StreamChunk(chunk) => {
                     if let Some(sr) = &mut s.streaming_reply {
                         sr.content.push_str(&chunk);
+                    }
+                }
+                OrchestratorEvent::StreamActivity(line) => {
+                    if let Some(sr) = &mut s.streaming_reply {
+                        if sr.activities.last().map(String::as_str) != Some(line.as_str()) {
+                            sr.activities.push(line);
+                            if sr.activities.len() > 10 {
+                                sr.activities.remove(0);
+                            }
+                        }
                     }
                 }
                 OrchestratorEvent::StreamClear => {
@@ -725,7 +757,7 @@ async fn send_planner_message(
     let (tx, rx) = mpsc::unbounded_channel();
     let (cancel_tx, cancel_rx) = watch::channel(false);
 
-    let (cfg, history, turn_num, use_council, dv, dc, dm) = {
+    let (cfg, history, turn_num, use_council, dv, dc, dm, single_sys) = {
         let mut s = shared.lock().unwrap();
         if s.phase.is_running() {
             return Json(OkResp {
@@ -748,6 +780,14 @@ async fn send_planner_message(
         }
         s.cancel_tx = Some(cancel_tx);
 
+        let single_sys = match s.active_template.as_str() {
+            "security-audit" => "Sen kıdemli bir güvenlik denetçisisin (source-first). Mimariyi ve güven sınırlarını analiz et; injection, auth/authz, SSRF, path traversal, race condition ve secret sızıntısı açıklarını satır kanıtıyla raporla ve yanlış pozitifleri ele.",
+            "quick-review" => "Sen kıdemli bir kod inceleyicisin. Değişiklikleri özetle, riskli noktaları işaretle ve minimum değişiklikle temiz refaktör öner.",
+            "game-design" => "Sen kıdemli bir oyun tasarımcısısın. Temel oyun döngüsü, mekanikler, ekonomi ve MVP kapsamı üzerine net sorular sorup uygulanabilir GDD çıkar.",
+            _ => "Kullanıcının mesajına doğrudan, net ve yardımcı şekilde yanıt ver. Kod yazman istenirse temiz ve çalışır kod üret.",
+        }
+        .to_string();
+
         let cfg = RunConfig {
             workspace_root: s.workspace_root.clone(),
             active_file_rel: s.active_file.clone(),
@@ -767,6 +807,7 @@ async fn send_planner_message(
             req.direct_vendor,
             req.direct_custom_id,
             req.direct_model,
+            single_sys,
         )
     };
 
@@ -777,7 +818,7 @@ async fn send_planner_message(
         });
     } else {
         tokio::spawn(async move {
-            run_single_model_turn(goal, dv, dc, dm, history, cfg, tx, cancel_rx).await;
+            run_single_model_turn(goal, dv, dc, dm, single_sys, history, cfg, tx, cancel_rx).await;
         });
     }
 
@@ -1015,6 +1056,28 @@ async fn reset_council(State(shared): State<SharedState>) -> Json<OkResp> {
     let mut s = shared.lock().unwrap();
     s.council = def;
     s.status_toast = "Varsayılan konsey rolleri yüklendi.".to_string();
+    Json(OkResp {
+        ok: true,
+        message: s.status_toast.clone(),
+    })
+}
+
+async fn apply_council_template(
+    State(shared): State<SharedState>,
+    Json(req): Json<IdReq>,
+) -> Json<OkResp> {
+    let steps = CouncilStep::template_by_id(&req.id);
+    save_json_config("council.json", &steps);
+    let label = match req.id.as_str() {
+        "security-audit" => "Güvenlik Denetimi (Cloudflare Skill)",
+        "quick-review" => "Hızlı Kod İnceleme",
+        "game-design" => "Oyun / Tasarım Planlama",
+        _ => "Yazılım Geliştirme (Varsayılan)",
+    };
+    let mut s = shared.lock().unwrap();
+    s.active_template = req.id.clone();
+    s.council = steps;
+    s.status_toast = format!("Konsey şablonu uygulandı: {label}");
     Json(OkResp {
         ok: true,
         message: s.status_toast.clone(),
@@ -1342,6 +1405,319 @@ async fn sync_quota_api(State(shared): State<SharedState>) -> Json<OkResp> {
         ok: true,
         message: "Yerel CLI oturum loglarından kotalar güncellendi.".to_string(),
     })
+}
+
+#[derive(Deserialize)]
+struct RunWorkflowReq {
+    prompt: String,
+    mode: ProviderMode,
+    max_rounds: u32,
+}
+
+async fn save_workflow_api(
+    State(shared): State<SharedState>,
+    Json(graph): Json<WorkflowGraph>,
+) -> Json<OkResp> {
+    save_json_config("workflow.json", &graph);
+    let mut s = shared.lock().unwrap();
+    s.workflow = graph;
+    s.status_toast = "Otomasyon akışı kaydedildi.".to_string();
+    Json(OkResp {
+        ok: true,
+        message: s.status_toast.clone(),
+    })
+}
+
+async fn reset_workflow_api(State(shared): State<SharedState>) -> Json<OkResp> {
+    let graph = WorkflowGraph::default_template();
+    save_json_config("workflow.json", &graph);
+    let mut s = shared.lock().unwrap();
+    s.workflow = graph;
+    s.workflow_states.clear();
+    s.status_toast = "Varsayılan yönetici şablonu yüklendi.".to_string();
+    Json(OkResp {
+        ok: true,
+        message: s.status_toast.clone(),
+    })
+}
+
+async fn apply_workflow_template_api(
+    State(shared): State<SharedState>,
+    Json(req): Json<IdReq>,
+) -> Json<OkResp> {
+    let graph = if req.id == "security-audit" {
+        WorkflowGraph::security_audit_template()
+    } else {
+        WorkflowGraph::default_template()
+    };
+    save_json_config("workflow.json", &graph);
+    let mut s = shared.lock().unwrap();
+    let name = graph.name.clone();
+    s.workflow = graph;
+    s.workflow_states.clear();
+    s.status_toast = format!("Otomasyon şablonu yüklendi: {name}");
+    Json(OkResp {
+        ok: true,
+        message: s.status_toast.clone(),
+    })
+}
+
+async fn run_workflow_api(
+    State(shared): State<SharedState>,
+    Json(req): Json<RunWorkflowReq>,
+) -> Json<OkResp> {
+    let prompt = req.prompt.trim().to_string();
+    if prompt.is_empty() {
+        return Json(OkResp {
+            ok: false,
+            message: "Akışı çalıştırmak için bir görev yaz.".to_string(),
+        });
+    }
+
+    let (tx, rx) = mpsc::unbounded_channel();
+    let (wf_tx, mut wf_rx) = mpsc::unbounded_channel::<NodeRunStatus>();
+    let (cancel_tx, cancel_rx) = watch::channel(false);
+
+    let (graph, cfg) = {
+        let mut s = shared.lock().unwrap();
+        if s.phase.is_running() {
+            return Json(OkResp {
+                ok: false,
+                message: "Başka bir ajan veya akış çalışıyor.".to_string(),
+            });
+        }
+        s.mode = req.mode;
+        s.max_rounds = req.max_rounds.clamp(1, 8);
+        s.phase = PipelinePhase::Implementing;
+        s.workflow_states.clear();
+        s.cancel_tx = Some(cancel_tx);
+        s.status_toast = "Otomasyon akışı başlatıldı...".to_string();
+
+        let cfg = RunConfig {
+            workspace_root: s.workspace_root.clone(),
+            active_file_rel: s.active_file.clone(),
+            active_file_content: s.editor_content.clone(),
+            max_rounds: s.max_rounds,
+            mode: s.mode,
+            effort: s.effort,
+            council: s.council.clone(),
+            exec_cmds: s.exec_cmds_map(),
+            custom_providers: s.custom_providers.clone(),
+        };
+        (s.workflow.clone(), cfg)
+    };
+
+    spawn_event_bridge(shared.clone(), rx);
+    let wf_shared = shared.clone();
+    tokio::spawn(async move {
+        while let Some(st) = wf_rx.recv().await {
+            let mut s = wf_shared.lock().unwrap();
+            s.workflow_states.insert(st.node_id.clone(), st);
+        }
+    });
+
+    tokio::spawn(async move {
+        run_workflow(graph, prompt, cfg, tx, wf_tx, cancel_rx).await;
+    });
+
+    Json(OkResp {
+        ok: true,
+        message: "Otomasyon akışı çalışıyor.".to_string(),
+    })
+}
+
+#[derive(Deserialize)]
+struct SkillLoadReq {
+    source: String,
+}
+
+#[derive(Serialize)]
+struct SkillLoadResp {
+    ok: bool,
+    title: String,
+    source: String,
+    content: String,
+    message: String,
+}
+
+async fn pick_skill_file_api() -> Json<SkillLoadResp> {
+    let picked = tokio::task::spawn_blocking(|| {
+        rfd::FileDialog::new()
+            .set_title("Skill Dosyası Seç (SKILL.md / .md)")
+            .add_filter("Markdown & Metin", &["md", "txt"])
+            .add_filter("Tüm Dosyalar", &["*"])
+            .pick_file()
+    })
+    .await
+    .ok()
+    .flatten();
+
+    let Some(path) = picked else {
+        return Json(SkillLoadResp {
+            ok: false,
+            title: String::new(),
+            source: String::new(),
+            content: String::new(),
+            message: "Skill dosyası seçilmedi.".to_string(),
+        });
+    };
+
+    let title = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| "Skill".to_string());
+    match fs::read_to_string(&path) {
+        Ok(raw) => {
+            let content = truncate_skill(&raw);
+            Json(SkillLoadResp {
+                ok: true,
+                title,
+                source: path.display().to_string(),
+                content,
+                message: "Skill dosyası yüklendi.".to_string(),
+            })
+        }
+        Err(e) => Json(SkillLoadResp {
+            ok: false,
+            title: String::new(),
+            source: path.display().to_string(),
+            content: String::new(),
+            message: format!("Dosya okunamadı: {e}"),
+        }),
+    }
+}
+
+async fn load_skill_api(Json(req): Json<SkillLoadReq>) -> Json<SkillLoadResp> {
+    let src = req.source.trim().to_string();
+    if src.is_empty() {
+        return Json(SkillLoadResp {
+            ok: false,
+            title: String::new(),
+            source: src,
+            content: String::new(),
+            message: "Bir GitHub URL veya dosya yolu gir.".to_string(),
+        });
+    }
+
+    let local_path = PathBuf::from(&src);
+    if local_path.is_file() {
+        return match fs::read_to_string(&local_path) {
+            Ok(raw) => {
+                let title = local_path
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().to_string())
+                    .unwrap_or_else(|| "Skill".to_string());
+                Json(SkillLoadResp {
+                    ok: true,
+                    title,
+                    source: src,
+                    content: truncate_skill(&raw),
+                    message: "Yerel skill yüklendi.".to_string(),
+                })
+            }
+            Err(e) => Json(SkillLoadResp {
+                ok: false,
+                title: String::new(),
+                source: src,
+                content: String::new(),
+                message: format!("Okuma hatası: {e}"),
+            }),
+        };
+    }
+
+    let candidates = github_skill_raw_urls(&src);
+    let client = match reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(15))
+        .user_agent("synapse-ide")
+        .build()
+    {
+        Ok(c) => c,
+        Err(e) => {
+            return Json(SkillLoadResp {
+                ok: false,
+                title: String::new(),
+                source: src,
+                content: String::new(),
+                message: format!("HTTP hatası: {e}"),
+            });
+        }
+    };
+
+    for url in candidates {
+        if let Ok(resp) = client.get(&url).send().await {
+            if resp.status().is_success() {
+                if let Ok(text) = resp.text().await {
+                    if !text.trim().is_empty() {
+                        let title = src
+                            .trim_end_matches('/')
+                            .rsplit('/')
+                            .next()
+                            .unwrap_or("Skill")
+                            .trim_end_matches(".md")
+                            .to_string();
+                        return Json(SkillLoadResp {
+                            ok: true,
+                            title,
+                            source: url,
+                            content: truncate_skill(&text),
+                            message: "Skill içeriği GitHub'dan çekildi.".to_string(),
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    Json(SkillLoadResp {
+        ok: false,
+        title: String::new(),
+        source: src,
+        content: String::new(),
+        message: "Bu URL'den SKILL.md bulunamadı. Doğrudan raw .md linki veya dosya seçmeyi dene."
+            .to_string(),
+    })
+}
+
+fn github_skill_raw_urls(src: &str) -> Vec<String> {
+    if src.contains("raw.githubusercontent.com") {
+        return vec![src.to_string()];
+    }
+    if let Some(rest) = src
+        .strip_prefix("https://github.com/")
+        .or_else(|| src.strip_prefix("http://github.com/"))
+    {
+        let clean = rest.trim_end_matches('/').trim_end_matches(".git");
+        if clean.contains("/blob/") {
+            let raw = format!(
+                "https://raw.githubusercontent.com/{}",
+                clean.replace("/blob/", "/")
+            );
+            return vec![raw];
+        }
+        let parts: Vec<&str> = clean.split('/').collect();
+        if parts.len() >= 2 {
+            let owner = parts[0];
+            let repo = parts[1];
+            let slug = repo.trim_end_matches("-skill");
+            return vec![
+                format!("https://raw.githubusercontent.com/{owner}/{repo}/main/SKILL.md"),
+                format!("https://raw.githubusercontent.com/{owner}/{repo}/main/skills/{slug}/SKILL.md"),
+                format!("https://raw.githubusercontent.com/{owner}/{repo}/main/README.md"),
+                format!("https://raw.githubusercontent.com/{owner}/{repo}/master/SKILL.md"),
+            ];
+        }
+    }
+    vec![src.to_string()]
+}
+
+fn truncate_skill(raw: &str) -> String {
+    if raw.chars().count() <= 18_000 {
+        raw.to_string()
+    } else {
+        let mut out: String = raw.chars().take(18_000).collect();
+        out.push_str("\n\n... [skill metni kısaltıldı]");
+        out
+    }
 }
 
 fn trigger_update_check(shared: SharedState) {

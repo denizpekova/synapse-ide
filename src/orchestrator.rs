@@ -1,7 +1,7 @@
 use crate::protocol::{
     AgentMessage, MessageKind, OrchestratorEvent, PipelinePhase, ProposedPatch, RunConfig, StepKind,
 };
-use crate::providers::{invoke_custom_api, invoke_direct, invoke_step};
+use crate::providers::{invoke_custom_api_with_tools, invoke_direct, invoke_step};
 use crate::subscriptions::SubscriptionVendor;
 use tokio::sync::{mpsc, watch};
 
@@ -10,6 +10,7 @@ pub async fn run_single_model_turn(
     vendor: SubscriptionVendor,
     custom_provider_id: Option<String>,
     model: String,
+    system_prompt: String,
     history: Vec<AgentMessage>,
     cfg: RunConfig,
     tx: mpsc::UnboundedSender<OrchestratorEvent>,
@@ -43,7 +44,15 @@ pub async fn run_single_model_turn(
     let _ = tx.send(OrchestratorEvent::PhaseChanged(PipelinePhase::Responding));
 
     let mut transcript = String::new();
-    for m in history.iter().rev().take(10).rev() {
+    let hist_slice = if history
+        .last()
+        .is_some_and(|m| m.kind == MessageKind::Goal && m.content == user_message)
+    {
+        &history[..history.len() - 1]
+    } else {
+        &history[..]
+    };
+    for m in hist_slice.iter().rev().take(8).rev() {
         transcript.push_str(&format!("[{}]: {}\n\n", m.from_label, m.content));
     }
 
@@ -54,12 +63,20 @@ pub async fn run_single_model_turn(
     };
 
     let result = if let Some(prov) = &custom_prov {
-        invoke_custom_api(
+        let _ = tx.send(OrchestratorEvent::StreamStart {
+            from_label: prov.name.clone(),
+            from_vendor: None,
+            model: Some(model.clone()),
+        });
+        invoke_custom_api_with_tools(
             prov,
             &model,
             cfg.effort,
-            "Kullanıcının mesajına net ve yardımcı yanıt ver.",
+            &system_prompt,
             &prompt,
+            cfg.workspace_root.as_deref(),
+            cfg.permission_mode,
+            &tx,
         )
         .await
     } else {
@@ -68,13 +85,13 @@ pub async fn run_single_model_turn(
             from_vendor: Some(vendor),
             model: Some(model.clone()),
         });
-        invoke_direct(vendor, &model, &prompt, &cfg, &tx).await
+        invoke_direct(vendor, &model, &system_prompt, &prompt, &cfg, &tx).await
     };
     let _ = tx.send(OrchestratorEvent::StreamClear);
 
     match result {
         Ok(out) => {
-            if let Some(patch) = extract_patch(
+            for patch in extract_patches(
                 &out,
                 cfg.active_file_rel.as_deref(),
                 &format!("{display_name} ({model})"),
@@ -252,9 +269,10 @@ pub async fn run_approved_council(
 
     let mut last_feedback: Option<String> = None;
     let mut last_implementation = String::new();
-    let max_rounds = if auditor.is_some() { cfg.max_rounds } else { 1 };
+    let mut round: u32 = 0;
 
-    for round in 1..=max_rounds {
+    loop {
+        round += 1;
         if *cancel_rx.borrow() {
             let _ = tx.send(OrchestratorEvent::PhaseChanged(PipelinePhase::Cancelled));
             return;
@@ -306,7 +324,7 @@ pub async fn run_approved_council(
 
         last_implementation = implementation.clone();
 
-        if let Some(patch) = extract_patch(
+        for patch in extract_patches(
             &implementation,
             cfg.active_file_rel.as_deref(),
             &format!("{} ({})", impl_step.vendor.title(), impl_step.model),
@@ -404,20 +422,6 @@ pub async fn run_approved_council(
 
         last_feedback = Some(audit);
     }
-
-    let _ = tx.send(OrchestratorEvent::Message(AgentMessage::new(
-        "Sistem",
-        None,
-        None,
-        "Kullanıcı",
-        MessageKind::SystemNotice,
-        cfg.max_rounds,
-        format!(
-            "Maksimum tur sınırına ({}) ulaşıldı. Son üretilen kod Diff sekmesinde hazır.",
-            cfg.max_rounds
-        ),
-    )));
-    let _ = tx.send(OrchestratorEvent::PhaseChanged(PipelinePhase::Completed));
 }
 
 fn is_approved(audit_text: &str) -> bool {
@@ -425,30 +429,54 @@ fn is_approved(audit_text: &str) -> bool {
     upper.contains("VERDICT: APPROVED") && !upper.contains("VERDICT: REVISE")
 }
 
-fn extract_patch(text: &str, fallback_file: Option<&str>, author: &str) -> Option<ProposedPatch> {
-    let target_file = text
-        .lines()
-        .find_map(|line| line.trim().strip_prefix("TARGET_FILE:"))
-        .map(|s| s.trim().to_string())
-        .or_else(|| fallback_file.map(ToString::to_string))
-        .unwrap_or_else(|| "generated_module.rs".to_string());
+fn extract_patches(text: &str, fallback_file: Option<&str>, author: &str) -> Vec<ProposedPatch> {
+    let mut patches: Vec<ProposedPatch> = Vec::new();
+    let mut pending_target: Option<String> = None;
+    let mut in_fence = false;
+    let mut buf: Vec<&str> = Vec::new();
 
-    let start = text.find("```")?;
-    let after_fence = &text[start + 3..];
-    let newline_idx = after_fence.find('\n')?;
-    let code_start = &after_fence[newline_idx + 1..];
-    let end = code_start.find("```")?;
-    let code = code_start[..end].trim_end().to_string();
-
-    if code.is_empty() {
-        return None;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if !in_fence {
+            if let Some(rest) = trimmed
+                .strip_prefix("TARGET_FILE:")
+                .or_else(|| trimmed.strip_prefix("`TARGET_FILE:"))
+            {
+                let cleaned = rest.trim().trim_matches('`').trim();
+                if !cleaned.is_empty() {
+                    pending_target = Some(cleaned.to_string());
+                }
+            } else if trimmed.starts_with("```") {
+                in_fence = true;
+                buf.clear();
+            }
+        } else if trimmed.starts_with("```") {
+            in_fence = false;
+            let code = buf.join("\n").trim_end().to_string();
+            if !code.is_empty() {
+                if let Some(target_file) = pending_target.take() {
+                    patches.push(ProposedPatch {
+                        target_file,
+                        content: code,
+                        summary: format!("{author} tarafından üretildi"),
+                    });
+                } else if patches.is_empty() {
+                    if let Some(fb) = fallback_file {
+                        patches.push(ProposedPatch {
+                            target_file: fb.to_string(),
+                            content: code,
+                            summary: format!("{author} tarafından üretildi"),
+                        });
+                    }
+                }
+            }
+            buf.clear();
+        } else {
+            buf.push(line);
+        }
     }
 
-    Some(ProposedPatch {
-        target_file,
-        content: code,
-        summary: format!("{author} tarafından üretildi"),
-    })
+    patches
 }
 
 fn truncate_chars(s: &str, max_chars: usize) -> String {
