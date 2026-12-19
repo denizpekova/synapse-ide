@@ -2165,7 +2165,7 @@ impl SynapseApp {
         let (sessions, current_id, username) = {
             let s = self.shared.lock().unwrap();
             let u = if s.user.username.trim().is_empty() || s.user.username == "Misafir" {
-                "denizpekova".to_string()
+                "Local".to_string()
             } else {
                 s.user.username.clone()
             };

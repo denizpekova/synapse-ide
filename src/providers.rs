@@ -403,31 +403,44 @@ pub async fn invoke_custom_api_with_tools(
     ];
 
     for _step in 0..8 {
-        let mut req = client.post(&endpoint).json(&json!({
+        let payload = json!({
             "model": model,
             "messages": messages,
             "tools": tools,
+            "stream": true,
             "temperature": 0.2,
             "options": {
                 "num_ctx": 16384,
                 "temperature": 0.2,
                 "repeat_penalty": 1.1
             }
-        }));
-        if !provider.api_key.trim().is_empty() {
-            req = req.bearer_auth(provider.api_key.trim());
-        }
-        let resp = req
-            .send()
-            .await
-            .map_err(|e| format!("{} bağlantı hatası: {e}", provider.name))?;
+        });
+        let send_once = || {
+            let mut r = client.post(&endpoint).json(&payload);
+            if !provider.api_key.trim().is_empty() {
+                r = r.bearer_auth(provider.api_key.trim());
+            }
+            r.send()
+        };
+        let mut resp = match send_once().await {
+            Ok(r) => r,
+            Err(first_err)
+                if endpoint.contains("localhost:11434") || endpoint.contains("127.0.0.1:11434") =>
+            {
+                let _ = tx.send(OrchestratorEvent::StreamActivity(
+                    "Ollama başlatılıyor…".to_string(),
+                ));
+                try_autostart_ollama();
+                tokio::time::sleep(Duration::from_millis(1800)).await;
+                send_once()
+                    .await
+                    .map_err(|_| format!("{} bağlantı hatası: {first_err}", provider.name))?
+            }
+            Err(e) => return Err(format!("{} bağlantı hatası: {e}", provider.name)),
+        };
         let status = resp.status();
-        let body_text = resp
-            .text()
-            .await
-            .map_err(|e| format!("Yanıt okuma hatası: {e}"))?;
-
         if !status.is_success() {
+            let body_text = resp.text().await.unwrap_or_default();
             if status.as_u16() == 400 && body_text.to_lowercase().contains("tool") {
                 return invoke_custom_api(provider, model, effort, system_prompt, user_prompt).await;
             }
@@ -435,57 +448,148 @@ pub async fn invoke_custom_api_with_tools(
             return Err(format!("{} HTTP {status}: {snippet}", provider.name));
         }
 
-        let val: serde_json::Value = serde_json::from_str(&body_text)
-            .map_err(|e| format!("JSON ayrıştırma hatası: {e}"))?;
-        let Some(msg) = val.pointer("/choices/0/message") else {
-            return Err("API geçersiz yanıt döndürdü.".to_string());
-        };
+        // Stream SSE chunks live so user sees thinking, tool calls, and tokens word-by-word
+        let mut sse_buf = String::new();
+        let mut content_acc = String::new();
+        let mut reasoning_acc = String::new();
+        let mut last_reason_emit = Instant::now();
+        // (id, name, arguments_json)
+        let mut tool_calls: Vec<(String, String, String)> = Vec::new();
 
-        if let Some(tcalls) = msg.get("tool_calls").and_then(|v| v.as_array()) {
-            if !tcalls.is_empty() {
-                messages.push(msg.clone());
-                for tc in tcalls {
-                    let call_id = tc.get("id").and_then(|v| v.as_str()).unwrap_or("call_0");
-                    let fn_name = tc
-                        .pointer("/function/name")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("");
-                    let raw_args = tc.pointer("/function/arguments");
-                    let args_val = match raw_args {
-                        Some(serde_json::Value::String(s)) => {
-                            serde_json::from_str::<serde_json::Value>(s).unwrap_or_else(|_| json!({}))
-                        }
-                        Some(v) => v.clone(),
-                        None => json!({}),
-                    };
-                    let (act_line, tool_out) = match fn_name {
-                        "web_search" => exec_web_search(&client, &args_val).await,
-                        "fetch_url" => exec_fetch_url(&client, &args_val).await,
-                        _ => match workspace {
-                            Some(ws) => exec_local_tool(ws, fn_name, &args_val, can_write),
-                            None => (
-                                format!("{fn_name} hata: klasör seçilmedi"),
-                                "Henüz çalışma klasörü seçilmedi (Select folder).".to_string(),
-                            ),
-                        },
-                    };
-                    let _ = tx.send(OrchestratorEvent::StreamActivity(act_line));
-                    messages.push(json!({
-                        "role": "tool",
-                        "tool_call_id": call_id,
-                        "content": tool_out
-                    }));
+        while let Some(chunk) = resp
+            .chunk()
+            .await
+            .map_err(|e| format!("Akış okuma hatası: {e}"))?
+        {
+            sse_buf.push_str(&String::from_utf8_lossy(&chunk));
+            while let Some(nl) = sse_buf.find('\n') {
+                let raw_line = sse_buf[..nl].trim().to_string();
+                sse_buf.drain(..=nl);
+                let Some(data) = raw_line.strip_prefix("data:") else {
+                    continue;
+                };
+                let data = data.trim();
+                if data.is_empty() || data == "[DONE]" {
+                    continue;
                 }
-                continue;
+                let Ok(ev) = serde_json::from_str::<serde_json::Value>(data) else {
+                    continue;
+                };
+                let Some(delta) = ev.pointer("/choices/0/delta") else {
+                    continue;
+                };
+
+                // Reasoning / thinking tokens (DeepSeek-R1, Qwen3, etc.)
+                if let Some(rc) = delta
+                    .get("reasoning_content")
+                    .or_else(|| delta.get("reasoning"))
+                    .and_then(|v| v.as_str())
+                {
+                    if !rc.is_empty() {
+                        reasoning_acc.push_str(rc);
+                        if last_reason_emit.elapsed() >= Duration::from_millis(220) {
+                            let tail: String = reasoning_acc
+                                .replace('\n', " ")
+                                .chars()
+                                .rev()
+                                .take(90)
+                                .collect::<String>()
+                                .chars()
+                                .rev()
+                                .collect();
+                            let _ = tx.send(OrchestratorEvent::StreamActivity(format!(
+                                "Düşünüyor: …{}",
+                                tail.trim()
+                            )));
+                            last_reason_emit = Instant::now();
+                        }
+                    }
+                }
+
+                // Content tokens streamed live!
+                if let Some(c) = delta.get("content").and_then(|v| v.as_str()) {
+                    if !c.is_empty() {
+                        content_acc.push_str(c);
+                        // Don't flash raw inline JSON tool call to user while it starts with '{'
+                        let looks_like_json_tool = content_acc.trim_start().starts_with('{')
+                            || content_acc.trim_start().starts_with("<tool_call>");
+                        if !looks_like_json_tool {
+                            let _ = tx.send(OrchestratorEvent::StreamChunk(c.to_string()));
+                        }
+                    }
+                }
+
+                // Tool calls accumulated across SSE chunks
+                if let Some(tcs) = delta.get("tool_calls").and_then(|v| v.as_array()) {
+                    for tc in tcs {
+                        let idx = tc.get("index").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                        while tool_calls.len() <= idx {
+                            tool_calls.push((
+                                format!("call_{}", tool_calls.len()),
+                                String::new(),
+                                String::new(),
+                            ));
+                        }
+                        if let Some(id) = tc.get("id").and_then(|v| v.as_str()) {
+                            if !id.is_empty() {
+                                tool_calls[idx].0 = id.to_string();
+                            }
+                        }
+                        if let Some(name) = tc.pointer("/function/name").and_then(|v| v.as_str()) {
+                            tool_calls[idx].1.push_str(name);
+                        }
+                        if let Some(args) =
+                            tc.pointer("/function/arguments").and_then(|v| v.as_str())
+                        {
+                            tool_calls[idx].2.push_str(args);
+                        }
+                    }
+                }
             }
         }
 
-        if let Some(content) = msg
-            .get("content")
-            .and_then(|v| v.as_str())
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-        {
+        if !tool_calls.is_empty() {
+            let tc_json: Vec<serde_json::Value> = tool_calls
+                .iter()
+                .map(|(id, name, args)| {
+                    json!({
+                        "id": id,
+                        "type": "function",
+                        "function": { "name": name, "arguments": args }
+                    })
+                })
+                .collect();
+            messages.push(json!({
+                "role": "assistant",
+                "content": content_acc,
+                "tool_calls": tc_json
+            }));
+            for (call_id, fn_name, args_str) in tool_calls {
+                let args_val = serde_json::from_str::<serde_json::Value>(&args_str)
+                    .unwrap_or_else(|_| json!({}));
+                let (act_line, tool_out) = match fn_name.as_str() {
+                    "web_search" => exec_web_search(&client, &args_val).await,
+                    "fetch_url" => exec_fetch_url(&client, &args_val).await,
+                    _ => match workspace {
+                        Some(ws) => exec_local_tool(ws, &fn_name, &args_val, can_write),
+                        None => (
+                            format!("{fn_name} hata: klasör seçilmedi"),
+                            "Henüz çalışma klasörü seçilmedi (Select folder).".to_string(),
+                        ),
+                    },
+                };
+                let _ = tx.send(OrchestratorEvent::StreamActivity(act_line));
+                messages.push(json!({
+                    "role": "tool",
+                    "tool_call_id": call_id,
+                    "content": tool_out
+                }));
+            }
+            continue;
+        }
+
+        let content = content_acc.trim().to_string();
+        if !content.is_empty() {
             if let Some((fn_name, args_val)) = extract_inline_tool_call(&content) {
                 let (act_line, tool_out) = match fn_name.as_str() {
                     "web_search" => exec_web_search(&client, &args_val).await,
@@ -512,6 +616,31 @@ pub async fn invoke_custom_api_with_tools(
     }
 
     Err("Araç çağrı limiti (8 adım) aşıldı.".to_string())
+}
+
+fn try_autostart_ollama() {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        if let Ok(local) = std::env::var("LOCALAPPDATA") {
+            let cli = std::path::PathBuf::from(local).join("Programs\\Ollama\\ollama.exe");
+            if cli.is_file() {
+                let _ = std::process::Command::new(cli)
+                    .arg("serve")
+                    .creation_flags(0x0800_0000)
+                    .spawn();
+                return;
+            }
+        }
+        let _ = std::process::Command::new("ollama")
+            .arg("serve")
+            .creation_flags(0x0800_0000)
+            .spawn();
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = std::process::Command::new("ollama").arg("serve").spawn();
+    }
 }
 
 fn extract_inline_tool_call(content: &str) -> Option<(String, serde_json::Value)> {
