@@ -95,6 +95,7 @@ pub struct AppState {
     pub user: UserAccount,
     pub update_info: UpdateInfo,
     pub status_toast: String,
+    pub run_started_at: Option<std::time::Instant>,
     pub cancel_tx: Option<watch::Sender<bool>>,
     pub active_run_task: Option<tokio::task::JoinHandle<()>>,
     pub active_bridge_task: Option<tokio::task::JoinHandle<()>>,
@@ -182,6 +183,7 @@ impl AppState {
             user,
             update_info: UpdateInfo::default(),
             status_toast: "Hazır".to_string(),
+            run_started_at: None,
             cancel_tx: None,
             active_run_task: None,
             active_bridge_task: None,
@@ -439,6 +441,7 @@ impl AppState {
             h.abort();
         }
         self.streaming_reply = None;
+        self.run_started_at = None;
         self.phase = PipelinePhase::Cancelled;
         self.status_toast = "Durduruldu.".to_string();
     }
@@ -611,6 +614,7 @@ fn spawn_event_bridge(
                     s.phase = p;
                     if !p.is_running() {
                         s.streaming_reply = None;
+                        s.run_started_at = None;
                         s.cancel_tx = None;
                     }
                 }
@@ -659,6 +663,11 @@ fn spawn_event_bridge(
                                 sr.activities.drain(0..drain);
                             }
                         }
+                    }
+                }
+                OrchestratorEvent::StreamResetText => {
+                    if let Some(sr) = &mut s.streaming_reply {
+                        sr.content.clear();
                     }
                 }
                 OrchestratorEvent::StreamClear => s.streaming_reply = None,
@@ -776,6 +785,7 @@ pub fn dispatch_chat_prompt(shared: SharedState, prompt: String, rt: &tokio::run
         s.persist_current_session();
         let (ctx, crx) = watch::channel(false);
         s.cancel_tx = Some(ctx);
+        s.run_started_at = Some(std::time::Instant::now());
         if s.council_mode {
             s.planner_turns += 1;
         }
@@ -867,6 +877,7 @@ pub fn dispatch_approve_council(shared: SharedState, rt: &tokio::runtime::Handle
         };
         let (ctx, crx) = watch::channel(false);
         s.cancel_tx = Some(ctx);
+        s.run_started_at = Some(std::time::Instant::now());
         (
             s.mode,
             s.permission_mode,
@@ -917,6 +928,7 @@ pub fn dispatch_run_workflow(shared: SharedState, prompt: String, rt: &tokio::ru
         let Ok(mut s) = shared.lock() else { return };
         let (ctx, crx) = watch::channel(false);
         s.cancel_tx = Some(ctx);
+        s.run_started_at = Some(std::time::Instant::now());
         s.workflow_states.clear();
         let cfg = RunConfig {
             workspace_root: s.workspace_root.clone(),

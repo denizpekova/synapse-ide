@@ -73,7 +73,8 @@ pub async fn run_single_model_turn(
             &model,
             cfg.effort,
             &system_prompt,
-            &prompt,
+            &user_message,
+            &history,
             cfg.workspace_root.as_deref(),
             cfg.permission_mode,
             &tx,
@@ -87,8 +88,6 @@ pub async fn run_single_model_turn(
         });
         invoke_direct(vendor, &model, &system_prompt, &prompt, &cfg, &tx).await
     };
-    let _ = tx.send(OrchestratorEvent::StreamClear);
-
     match result {
         Ok(out) => {
             for patch in extract_patches(
@@ -107,9 +106,11 @@ pub async fn run_single_model_turn(
                 0,
                 out,
             )));
+            let _ = tx.send(OrchestratorEvent::StreamClear);
             let _ = tx.send(OrchestratorEvent::PhaseChanged(PipelinePhase::Idle));
         }
         Err(err) => {
+            let _ = tx.send(OrchestratorEvent::StreamClear);
             let _ = tx.send(OrchestratorEvent::Error(format!(
                 "{display_name} hatası: {err}"
             )));

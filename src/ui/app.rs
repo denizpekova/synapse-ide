@@ -67,6 +67,8 @@ pub struct SynapseApp {
     show_access_menu: bool,
     show_branch_menu: bool,
     show_model_menu: bool,
+    /// Last menu closed by an outside click, so its own trigger does not instantly reopen it.
+    dismissed_menu: Option<(&'static str, std::time::Instant)>,
     show_cmd_palette: bool,
     cmd_query: String,
     cmd_selected: usize,
@@ -98,6 +100,7 @@ pub struct SynapseApp {
     selected_node_id: Option<String>,
     selected_patch_idx: usize,
     expanded_activities: std::collections::HashSet<usize>,
+    streaming_activity_expanded: bool,
     wf_drag: Option<(String, f32, f32, f32, f32, f32, f32)>,
     wf_pan: (f32, f32),
     wf_pan_drag: Option<(f32, f32, f32, f32)>,
@@ -157,6 +160,7 @@ impl SynapseApp {
             show_access_menu: false,
             show_branch_menu: false,
             show_model_menu: false,
+            dismissed_menu: None,
             show_cmd_palette: false,
             cmd_query: String::new(),
             cmd_selected: 0,
@@ -188,6 +192,7 @@ impl SynapseApp {
             selected_node_id: None,
             selected_patch_idx: 0,
             expanded_activities: std::collections::HashSet::new(),
+            streaming_activity_expanded: false,
             wf_drag: None,
             wf_pan: (0.0, 0.0),
             wf_pan_drag: None,
@@ -328,6 +333,27 @@ impl SynapseApp {
             }
             _ => {}
         }
+    }
+
+    /// Called when the mouse goes down outside an open dropdown: close it.
+    fn dismiss_menu(&mut self, kind: &'static str, cx: &mut Context<Self>) {
+        match kind {
+            "access" => self.show_access_menu = false,
+            "branch" => self.show_branch_menu = false,
+            _ => self.show_model_menu = false,
+        }
+        self.dismissed_menu = Some((kind, std::time::Instant::now()));
+        cx.notify();
+    }
+
+    /// New open/closed value for a menu's trigger button. If the same click just
+    /// dismissed this menu (the click landed on its trigger), keep it closed.
+    fn menu_toggle_target(&self, kind: &'static str, open: bool) -> bool {
+        let just_dismissed = matches!(
+            self.dismissed_menu,
+            Some((k, t)) if k == kind && t.elapsed() < Duration::from_millis(600)
+        );
+        !(open || just_dismissed)
     }
 
     fn handle_key_down(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
@@ -1181,6 +1207,7 @@ impl SynapseApp {
         }
 
         div()
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| this.dismiss_menu("branch", cx)))
             .absolute()
             .when(is_hero, |el| el.bottom(px(164.0)))
             .when(!is_hero, |el| el.bottom(px(32.0)))
@@ -1269,6 +1296,7 @@ impl SynapseApp {
 
         let mut menu = div()
             .id("model-picker-menu")
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| this.dismiss_menu("model", cx)))
             .absolute()
             .bottom(px(36.0))
             .right(px(0.0))
@@ -2506,6 +2534,7 @@ impl SynapseApp {
 
         let access_menu = self.show_access_menu.then(|| {
             let mut menu = div()
+                .on_mouse_down_out(cx.listener(|this, _, _, cx| this.dismiss_menu("access", cx)))
                 .absolute()
                 .when(centered, |el| el.top(px(156.0)))
                 .when(!centered, |el| el.bottom(px(46.0)))
@@ -2629,7 +2658,7 @@ impl SynapseApp {
                             .hover(|el| el.bg(ZeronTheme::hover_bg()))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 cx.stop_propagation();
-                                this.show_branch_menu = !this.show_branch_menu;
+                                this.show_branch_menu = this.menu_toggle_target("branch", this.show_branch_menu);
                                 this.show_access_menu = false;
                                 this.show_model_menu = false;
                                 if this.show_branch_menu {
@@ -2672,7 +2701,7 @@ impl SynapseApp {
                                 .hover(|el| el.bg(ZeronTheme::hover_bg()))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     cx.stop_propagation();
-                                    this.show_branch_menu = !this.show_branch_menu;
+                                    this.show_branch_menu = this.menu_toggle_target("branch", this.show_branch_menu);
                                     this.show_access_menu = false;
                                     this.show_model_menu = false;
                                     if this.show_branch_menu {
@@ -2840,7 +2869,7 @@ impl SynapseApp {
                                             .cursor_pointer()
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 cx.stop_propagation();
-                                                this.show_access_menu = !this.show_access_menu;
+                                                this.show_access_menu = this.menu_toggle_target("access", this.show_access_menu);
                                                 cx.notify();
                                             }))
                                             .child(lucide("shield", 12.0, gpui::rgb(perm_text)))
@@ -2872,7 +2901,7 @@ impl SynapseApp {
                                             })
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 cx.stop_propagation();
-                                                this.show_model_menu = !this.show_model_menu;
+                                                this.show_model_menu = this.menu_toggle_target("model", this.show_model_menu);
                                                 this.show_access_menu = false;
                                                 this.show_branch_menu = false;
                                                 cx.notify();
@@ -3111,7 +3140,6 @@ impl SynapseApp {
                     format!("› {} · {}", msg.from_label, model_tag)
                 };
                 let activity_block = if !msg.activities.is_empty() {
-                    let total_acts = msg.activities.len();
                     let is_err_line = |s: &str| -> bool {
                         let l = s.to_lowercase();
                         l.contains("error")
@@ -3133,9 +3161,10 @@ impl SynapseApp {
                                 .py(px(2.0))
                                 .flex()
                                 .items_center()
-                                .gap(px(6.0))
+                                .gap(px(5.0))
                                 .cursor_pointer()
-                                .text_size(px(12.0))
+                                .text_size(px(12.5))
+                                .font_weight(gpui::FontWeight::MEDIUM)
                                 .text_color(ZeronTheme::text_muted())
                                 .hover(|el| el.text_color(ZeronTheme::text_secondary()))
                                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -3145,24 +3174,20 @@ impl SynapseApp {
                                     }
                                     cx.notify();
                                 }))
-                                .child(lucide("workflow", 13.0, ZeronTheme::text_muted()))
-                                .child(if self.is_en() {
-                                    format!("Ran {total_acts} steps")
-                                } else {
-                                    format!("{total_acts} işlem çalıştırıldı")
-                                })
+                                .child("Activity")
                                 .when(failed_count > 0, |el| {
                                     el.child(
                                         div()
+                                            .text_size(px(11.0))
                                             .text_color(gpui::rgb(0xe05252))
-                                            .child(if self.is_en() {
-                                                format!(", {failed_count} failed")
-                                            } else {
-                                                format!(", {failed_count} başarısız")
-                                            }),
+                                            .child(format!("· {failed_count}")),
                                     )
                                 })
-                                .child(if expanded { "⌄" } else { "›" }),
+                                .child(
+                                    div()
+                                        .text_size(px(13.0))
+                                        .child(if expanded { "⌄" } else { "›" }),
+                                ),
                         );
                     if expanded {
                         let mut details = div()
@@ -3246,52 +3271,174 @@ impl SynapseApp {
             }
         }
 
+        let mut live_status_bar: Option<gpui::AnyElement> = None;
+
         if let Some(sr) = streaming {
-            let act_label = sr
-                .activities
-                .last()
-                .map(|a| format!("› {a}"))
-                .unwrap_or_else(|| {
-                    format!(
-                        "› {} · {}",
-                        sr.from_label,
-                        sr.model.as_deref().unwrap_or("default")
+            let model_label = sr
+                .model
+                .as_deref()
+                .map(str::trim)
+                .filter(|m| !m.is_empty() && *m != "default")
+                .map(|m| format!("{} · {}", sr.from_label, m))
+                .unwrap_or_else(|| sr.from_label.clone());
+            let elapsed_opt = self
+                .shared
+                .lock()
+                .ok()
+                .and_then(|s| s.run_started_at)
+                .map(|t| t.elapsed());
+            let elapsed_str = elapsed_opt
+                .map(|d| {
+                    let secs = d.as_secs();
+                    if secs >= 60 {
+                        format!("{}m {:02}s", secs / 60, secs % 60)
+                    } else {
+                        format!("{secs}s")
+                    }
+                })
+                .unwrap_or_else(|| "0s".to_string());
+            const FRAMES: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+            let spin_idx = elapsed_opt
+                .map(|d| ((d.as_millis() / 120) % 10) as usize)
+                .unwrap_or(0);
+
+            // Live status pill goes directly above the composer
+            live_status_bar = Some(
+                div()
+                    .w_full()
+                    .flex()
+                    .justify_center()
+                    .px(px(22.0))
+                    .pt(px(4.0))
+                    .flex_shrink_0()
+                    .child(
+                        div()
+                            .w(px(760.0))
+                            .max_w_full()
+                            .flex()
+                            .items_center()
+                            .child(
+                                div()
+                                    .h(px(30.0))
+                                    .px(px(12.0))
+                                    .rounded_full()
+                                    .bg(gpui::rgba(0x18181de6))
+                                    .border_1()
+                                    .border_color(gpui::rgb(0x2c2c34))
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.0))
+                                    .child(
+                                        div()
+                                            .text_size(px(13.0))
+                                            .text_color(gpui::rgb(ZeronTheme::ACCENT_SOFT))
+                                            .child(FRAMES[spin_idx]),
+                                    )
+                                    .child(
+                                        div()
+                                            .max_w(px(460.0))
+                                            .truncate()
+                                            .text_size(px(12.0))
+                                            .text_color(ZeronTheme::text_primary())
+                                            .child(model_label),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(11.5))
+                                            .text_color(ZeronTheme::text_muted())
+                                            .child(elapsed_str),
+                                    ),
+                            ),
                     )
-                });
+                    .into_any_element(),
+            );
+
+            // In the chat stream itself: clean "Activity ›" toggle + live streamed text underneath
+            let is_err_line = |s: &str| -> bool {
+                let l = s.to_lowercase();
+                l.contains("error")
+                    || l.contains("failed")
+                    || l.contains("hata")
+                    || l.contains("başarısız")
+                    || l.contains("exit code")
+                    || l.contains("panic")
+            };
+            let expanded = self.streaming_activity_expanded;
+            let mut act_wrap = div()
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .child(
+                    div()
+                        .id("act-toggle-streaming")
+                        .py(px(2.0))
+                        .flex()
+                        .items_center()
+                        .gap(px(5.0))
+                        .cursor_pointer()
+                        .text_size(px(12.5))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(ZeronTheme::text_muted())
+                        .hover(|el| el.text_color(ZeronTheme::text_secondary()))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.streaming_activity_expanded = !this.streaming_activity_expanded;
+                            cx.notify();
+                        }))
+                        .child("Activity")
+                        .child(
+                            div()
+                                .text_size(px(13.0))
+                                .child(if expanded { "⌄" } else { "›" }),
+                        ),
+                );
+            if expanded {
+                let mut details = div()
+                    .pl(px(12.0))
+                    .py(px(6.0))
+                    .border_l_2()
+                    .border_color(ZeronTheme::divider())
+                    .flex()
+                    .flex_col()
+                    .gap(px(3.0));
+                if sr.activities.is_empty() {
+                    details = details.child(
+                        div()
+                            .text_size(px(11.5))
+                            .text_color(ZeronTheme::text_muted())
+                            .child(if self.is_en() {
+                                "Starting…"
+                            } else {
+                                "Başlatılıyor…"
+                            }),
+                    );
+                } else {
+                    for act in &sr.activities {
+                        let is_err = is_err_line(act);
+                        details = details.child(
+                            div()
+                                .text_size(px(11.5))
+                                .text_color(if is_err {
+                                    gpui::rgb(0xe05252)
+                                } else {
+                                    ZeronTheme::text_muted()
+                                })
+                                .child(act.clone()),
+                        );
+                    }
+                }
+                act_wrap = act_wrap.child(details);
+            }
+
             let mut stream_el = div()
                 .w_full()
                 .min_w_0()
                 .flex()
                 .flex_col()
                 .gap(px(8.0))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(7.0))
-                        .child(
-                            div()
-                                .w(px(6.0))
-                                .h(px(6.0))
-                                .rounded_full()
-                                .bg(gpui::rgb(ZeronTheme::ACCENT_SOFT)),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(11.5))
-                                .text_color(ZeronTheme::text_muted())
-                                .child(act_label),
-                        ),
-                );
+                .child(act_wrap);
 
-            if sr.content.is_empty() {
-                stream_el = stream_el.child(
-                    div()
-                        .text_size(px(13.5))
-                        .text_color(ZeronTheme::text_secondary())
-                        .child("Thinking…"),
-                );
-            } else {
+            if !sr.content.is_empty() {
                 stream_el = stream_el.child(render_markdown(&sr.content));
             }
             column = column.child(stream_el);
@@ -3304,6 +3451,7 @@ impl SynapseApp {
             .flex_col()
             .child(transcript)
             .when_some(approval_bar, |el, bar| el.child(bar))
+            .when_some(live_status_bar, |el, bar| el.child(bar))
             .child(self.render_docked_capsule_composer(cx))
     }
 
@@ -3348,6 +3496,7 @@ impl SynapseApp {
 
         let access_menu = self.show_access_menu.then(|| {
             let mut menu = div()
+                .on_mouse_down_out(cx.listener(|this, _, _, cx| this.dismiss_menu("access", cx)))
                 .absolute()
                 .bottom(px(28.0))
                 .left(px(0.0))
@@ -3605,7 +3754,7 @@ impl SynapseApp {
                                             .hover(|el| el.text_color(ZeronTheme::text_primary()))
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 cx.stop_propagation();
-                                                this.show_access_menu = !this.show_access_menu;
+                                                this.show_access_menu = this.menu_toggle_target("access", this.show_access_menu);
                                                 cx.notify();
                                             }))
                                             .child("◈")
@@ -3629,7 +3778,7 @@ impl SynapseApp {
                                                     this.show_model_menu = false;
                                                     this.pick_workspace(cx);
                                                 } else {
-                                                    this.show_branch_menu = !this.show_branch_menu;
+                                                    this.show_branch_menu = this.menu_toggle_target("branch", this.show_branch_menu);
                                                     this.show_access_menu = false;
                                                     this.show_model_menu = false;
                                                     if this.show_branch_menu {
@@ -3668,7 +3817,7 @@ impl SynapseApp {
                                             .hover(|el| el.text_color(ZeronTheme::text_primary()))
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 cx.stop_propagation();
-                                                this.show_model_menu = !this.show_model_menu;
+                                                this.show_model_menu = this.menu_toggle_target("model", this.show_model_menu);
                                                 this.show_access_menu = false;
                                                 this.show_branch_menu = false;
                                                 cx.notify();
@@ -3700,7 +3849,18 @@ impl SynapseApp {
     }
 
     fn render_changes_pane(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let (patches, ws_label, council, phase) = {
+        let (
+            patches,
+            ws_label,
+            git_snap,
+            phase,
+            perm_label,
+            active_model,
+            ctx_pct,
+            msg_count,
+            elapsed_str,
+            last_act,
+        ) = {
             let s = self.shared.lock().unwrap();
             let ws = s
                 .workspace_root
@@ -3708,110 +3868,380 @@ impl SynapseApp {
                 .and_then(|p| p.file_name())
                 .and_then(|n| n.to_str())
                 .map(ToOwned::to_owned)
-                .unwrap_or_else(|| "Working tree".to_string());
-            (s.pending_patches.clone(), ws, s.council.clone(), s.phase)
+                .unwrap_or_else(|| "Klasör seçilmedi".to_string());
+            let total_chars: usize = s.messages.iter().map(|m| m.content.chars().count()).sum();
+            let est_tokens = total_chars / 4;
+            let cap_tokens = if s.direct_custom_id.is_some() { 8_192 } else { 128_000 };
+            let pct = ((est_tokens * 100) / cap_tokens.max(1)).min(100) as u32;
+            let mdl = if s.council_mode {
+                "Council (3 Ajan)".to_string()
+            } else if let Some(cid) = &s.direct_custom_id {
+                let pname = s
+                    .custom_providers
+                    .iter()
+                    .find(|p| &p.id == cid)
+                    .map(|p| p.name.as_str())
+                    .unwrap_or("Custom");
+                format!("{pname} · {}", s.direct_model)
+            } else {
+                format!("{} · {}", s.direct_vendor.title(), s.direct_model)
+            };
+            let el_str = s.run_started_at.map(|t| {
+                let secs = t.elapsed().as_secs();
+                if secs >= 60 {
+                    format!("{}m {:02}s", secs / 60, secs % 60)
+                } else {
+                    format!("{secs}s")
+                }
+            });
+            let act = s
+                .streaming_reply
+                .as_ref()
+                .and_then(|sr| sr.activities.last().cloned());
+            (
+                s.pending_patches.clone(),
+                ws,
+                s.git.clone(),
+                s.phase,
+                s.permission_mode.label(),
+                mdl,
+                pct,
+                s.messages.len(),
+                el_str,
+                act,
+            )
         };
+
+        let host_name = std::env::var("COMPUTERNAME")
+            .or_else(|_| std::env::var("HOSTNAME"))
+            .unwrap_or_else(|_| "Local Machine".to_string());
 
         let header = div()
             .h(px(42.0))
-            .px(px(12.0))
+            .px(px(14.0))
             .flex()
             .items_center()
             .justify_between()
             .child(
                 div()
-                    .h(px(26.0))
-                    .px(px(10.0))
-                    .rounded(px(8.0))
-                    .bg(ZeronTheme::sub_tab_bg())
                     .flex()
                     .items_center()
-                    .text_size(px(12.0))
-                    .text_color(ZeronTheme::text_primary())
-                    .child("Changes"),
+                    .gap(px(6.0))
+                    .child(lucide("monitor", 13.0, gpui::rgb(ZeronTheme::ACCENT_SOFT)))
+                    .child(
+                        div()
+                            .text_size(px(12.0))
+                            .text_color(ZeronTheme::text_primary())
+                            .child(self.tr("Çalışma Özeti", "Workspace Inspector")),
+                    ),
             )
             .child(
                 div()
-                    .text_size(px(11.0))
+                    .px(px(7.0))
+                    .py(px(2.0))
+                    .rounded(px(6.0))
+                    .bg(ZeronTheme::tab_pill_bg())
+                    .text_size(px(10.0))
                     .text_color(ZeronTheme::text_muted())
-                    .child(ws_label),
+                    .child(host_name),
             );
 
-        let mut body = div()
-            .flex_1()
-            .min_h_0()
-            .mx(px(10.0))
-            .mb(px(10.0))
+        // Card 1: Workspace + Git + PRs (Synapse minimal stat grid)
+        let ws_card = div()
+            .p(px(12.0))
             .rounded(px(12.0))
             .bg(ZeronTheme::diff_card_bg())
             .border_1()
             .border_color(ZeronTheme::divider())
             .flex()
             .flex_col()
-            .overflow_hidden();
-
-        if patches.is_empty() {
-            let mut pipe = div()
-                .p(px(14.0))
-                .flex()
-                .flex_col()
-                .gap(px(10.0))
-                .child(
-                    div()
-                        .text_size(px(11.5))
-                        .text_color(ZeronTheme::text_muted())
-                        .child("No pending file edits"),
-                );
-
-            for step in council {
-                let dot = if (phase == PipelinePhase::Implementing && step.id == "implementer")
-                    || (phase == PipelinePhase::Auditing && step.id == "auditor")
-                    || (phase == PipelinePhase::Consulting && step.id == "planner")
-                {
-                    ZeronTheme::AMBER
-                } else if phase == PipelinePhase::Completed {
-                    ZeronTheme::SUCCESS
-                } else {
-                    ZeronTheme::ACCENT
-                };
-                pipe = pipe.child(
-                    div()
-                        .p(px(10.0))
-                        .rounded(px(8.0))
-                        .bg(self.theme_sidebar_bg())
-                        .border_1()
-                        .border_color(ZeronTheme::divider())
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .child(
+            .gap(px(10.0))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .id("insp-pick-ws")
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .cursor_pointer()
+                            .text_size(px(12.0))
+                            .text_color(ZeronTheme::text_primary())
+                            .hover(|el| el.text_color(gpui::rgb(ZeronTheme::ACCENT_SOFT)))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.pick_workspace(cx);
+                            }))
+                            .child(lucide("folder", 13.0, gpui::rgb(ZeronTheme::ACCENT_SOFT)))
+                            .child(ws_label.clone()),
+                    )
+                    .when(git_snap.is_repo && !git_snap.branch.is_empty(), |el| {
+                        el.child(
                             div()
+                                .px(px(7.0))
+                                .py(px(2.0))
+                                .rounded(px(6.0))
+                                .bg(ZeronTheme::code_bg())
                                 .flex()
                                 .items_center()
-                                .gap(px(8.0))
-                                .child(
-                                    div()
-                                        .w(px(6.0))
-                                        .h(px(6.0))
-                                        .rounded_full()
-                                        .bg(gpui::rgb(dot)),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(12.0))
-                                        .text_color(ZeronTheme::text_primary())
-                                        .child(step.role_title),
-                                ),
-                        )
-                        .child(
-                            div()
+                                .gap(px(4.0))
                                 .text_size(px(10.5))
-                                .text_color(ZeronTheme::text_muted())
-                                .child(step.model),
-                        ),
-                );
-            }
-            body = body.child(pipe);
+                                .text_color(gpui::rgb(ZeronTheme::ACCENT_SOFT))
+                                .child(lucide("git-branch", 10.5, gpui::rgb(ZeronTheme::ACCENT_SOFT)))
+                                .child(git_snap.branch.clone()),
+                        )
+                    }),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(
+                        div()
+                            .id("insp-go-git")
+                            .flex_1()
+                            .p(px(8.0))
+                            .rounded(px(9.0))
+                            .bg(self.theme_sidebar_bg())
+                            .border_1()
+                            .border_color(ZeronTheme::divider())
+                            .cursor_pointer()
+                            .hover(|el| el.border_color(gpui::rgb(0x3a3a42)))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.tab = ActiveTab::Git;
+                                refresh_git_bg(this.shared.clone(), &this.rt);
+                                cx.notify();
+                            }))
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.0))
+                            .child(
+                                div()
+                                    .text_size(px(10.0))
+                                    .text_color(ZeronTheme::text_muted())
+                                    .child(self.tr("Değişiklik", "Changes")),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(12.5))
+                                    .text_color(if git_snap.changes.is_empty() {
+                                        gpui::rgb(ZeronTheme::SUCCESS)
+                                    } else {
+                                        gpui::rgb(ZeronTheme::AMBER)
+                                    })
+                                    .child(if git_snap.changes.is_empty() {
+                                        self.tr("Temiz", "Clean").to_string()
+                                    } else {
+                                        format!("{} dosya", git_snap.changes.len())
+                                    }),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("insp-go-prs")
+                            .flex_1()
+                            .p(px(8.0))
+                            .rounded(px(9.0))
+                            .bg(self.theme_sidebar_bg())
+                            .border_1()
+                            .border_color(ZeronTheme::divider())
+                            .cursor_pointer()
+                            .hover(|el| el.border_color(gpui::rgb(0x3a3a42)))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.tab = ActiveTab::Git;
+                                refresh_git_bg(this.shared.clone(), &this.rt);
+                                cx.notify();
+                            }))
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.0))
+                            .child(
+                                div()
+                                    .text_size(px(10.0))
+                                    .text_color(ZeronTheme::text_muted())
+                                    .child("Pull Requests"),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(12.5))
+                                    .text_color(ZeronTheme::text_primary())
+                                    .child(format!("{} açık", git_snap.pull_requests.len())),
+                            ),
+                    ),
+            );
+
+        // Card 2: Context Meter + Active Model
+        let bar_fill_px = ((ctx_pct as f32 / 100.0) * 280.0).max(if ctx_pct > 0 { 6.0 } else { 0.0 });
+        let ctx_card = div()
+            .p(px(12.0))
+            .rounded(px(12.0))
+            .bg(ZeronTheme::diff_card_bg())
+            .border_1()
+            .border_color(ZeronTheme::divider())
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_size(px(11.5))
+                            .text_color(ZeronTheme::text_primary())
+                            .truncate()
+                            .child(active_model),
+                    )
+                    .child(
+                        div()
+                            .px(px(7.0))
+                            .py(px(2.0))
+                            .rounded(px(6.0))
+                            .bg(ZeronTheme::tab_pill_bg())
+                            .text_size(px(10.0))
+                            .text_color(ZeronTheme::text_secondary())
+                            .child(perm_label),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(5.0))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .text_size(px(10.5))
+                                    .text_color(ZeronTheme::text_muted())
+                                    .child(format!("Context · {msg_count} mesaj")),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.0))
+                                    .text_color(if ctx_pct > 80 {
+                                        gpui::rgb(ZeronTheme::DANGER)
+                                    } else {
+                                        ZeronTheme::text_primary()
+                                    })
+                                    .child(format!("{ctx_pct}%")),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .h(px(5.0))
+                            .rounded_full()
+                            .bg(ZeronTheme::input_bg())
+                            .overflow_hidden()
+                            .child(
+                                div()
+                                    .w(px(bar_fill_px))
+                                    .h_full()
+                                    .rounded_full()
+                                    .bg(if ctx_pct > 80 {
+                                        gpui::rgb(ZeronTheme::DANGER)
+                                    } else {
+                                        gpui::rgb(ZeronTheme::ACCENT_SOFT)
+                                    }),
+                            ),
+                    ),
+            );
+
+        // Card 3: Live Agent Run Status
+        let status_card = div()
+            .p(px(12.0))
+            .rounded(px(12.0))
+            .bg(ZeronTheme::diff_card_bg())
+            .border_1()
+            .border_color(ZeronTheme::divider())
+            .flex()
+            .flex_col()
+            .gap(px(6.0))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(7.0))
+                            .child(
+                                div()
+                                    .w(px(7.0))
+                                    .h(px(7.0))
+                                    .rounded_full()
+                                    .bg(if phase.is_running() {
+                                        gpui::rgb(ZeronTheme::AMBER)
+                                    } else {
+                                        gpui::rgb(ZeronTheme::SUCCESS)
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.5))
+                                    .text_color(ZeronTheme::text_primary())
+                                    .child(if phase.is_running() {
+                                        self.tr("Ajan Çalışıyor", "Agent Running")
+                                    } else {
+                                        self.tr("Hazır", "Idle")
+                                    }),
+                            ),
+                    )
+                    .when_some(elapsed_str, |el, t| {
+                        el.child(
+                            div()
+                                .text_size(px(11.0))
+                                .text_color(gpui::rgb(ZeronTheme::ACCENT_SOFT))
+                                .child(t),
+                        )
+                    }),
+            )
+            .when_some(last_act, |el, a| {
+                el.child(
+                    div()
+                        .text_size(px(11.0))
+                        .text_color(ZeronTheme::text_muted())
+                        .truncate()
+                        .child(a),
+                )
+            });
+
+        let mut body = div()
+            .id("inspector-scroll")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .px(px(10.0))
+            .pb(px(10.0))
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .child(ws_card)
+            .child(ctx_card)
+            .child(status_card);
+
+        if patches.is_empty() {
+            body = body.child(
+                div()
+                    .p(px(12.0))
+                    .rounded(px(12.0))
+                    .bg(ZeronTheme::diff_card_bg())
+                    .border_1()
+                    .border_color(ZeronTheme::divider())
+                    .text_size(px(11.5))
+                    .text_color(ZeronTheme::text_muted())
+                    .child(self.tr("Bekleyen dosya yaması yok.", "No pending file patches.")),
+            );
         } else {
             let count = patches.len();
             let sel = self.selected_patch_idx.min(count - 1);

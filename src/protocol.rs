@@ -367,6 +367,7 @@ pub enum OrchestratorEvent {
     },
     StreamChunk(String),
     StreamActivity(String),
+    StreamResetText,
     StreamClear,
     Message(AgentMessage),
     PatchReady(ProposedPatch),

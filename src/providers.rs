@@ -1,6 +1,6 @@
 use crate::protocol::{
-    CustomLlmProvider, EffortLevel, OrchestratorEvent, PermissionMode, ProviderMode, RunConfig,
-    StepKind,
+    AgentMessage, CustomLlmProvider, EffortLevel, MessageKind, OrchestratorEvent, PermissionMode,
+    ProviderMode, RunConfig, StepKind,
 };
 use crate::subscriptions::{build_direct_command, SubscriptionVendor};
 use serde_json::json;
@@ -248,6 +248,7 @@ pub async fn invoke_custom_api_with_tools(
     effort: EffortLevel,
     system_prompt: &str,
     user_prompt: &str,
+    history: &[AgentMessage],
     workspace: Option<&Path>,
     permission_mode: PermissionMode,
     tx: &mpsc::UnboundedSender<OrchestratorEvent>,
@@ -263,7 +264,7 @@ pub async fn invoke_custom_api_with_tools(
     };
 
     let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(300))
+        .connect_timeout(Duration::from_secs(15))
         .build()
         .map_err(|e| format!("HTTP istemcisi hatası: {e}"))?;
 
@@ -366,8 +367,8 @@ pub async fn invoke_custom_api_with_tools(
             let p = ws.join(rule_name);
             if p.is_file() {
                 if let Ok(raw) = std::fs::read_to_string(&p) {
-                    let trimmed: String = if raw.chars().count() > 20_000 {
-                        let mut c: String = raw.chars().take(20_000).collect();
+                    let trimmed: String = if raw.chars().count() > 10_000 {
+                        let mut c: String = raw.chars().take(10_000).collect();
                         c.push_str("\n... [kısaltıldı]");
                         c
                     } else {
@@ -393,24 +394,57 @@ pub async fn invoke_custom_api_with_tools(
     };
 
     let sys_msg = format!(
-        "{system_prompt}{rules_block}\n\nKullanılabilir araçlar: {tool_summary}.\nÖNEMLİ: 'Bekleyin yapacağım' deyip bırakma — bir araç gerekiyorsa HEMEN o aracı çağır. Cevaplarını temiz Türkçe/İngilizce Markdown olarak ver.\n(Reasoning effort: {})",
+        "Sen bir kodlama ajanısın. Kullanılabilir araçlar: {tool_summary}.\n\
+        ZORUNLU ARAÇ KURALI:\n\
+        - Asla 'Bekleyin, okuyorum/yapacağım' yazıp durma!\n\
+        - Bir dosyayı okuman, yazman, listelemen, komut çalıştırman veya web'de araman gerekiyorsa HİÇ AÇIKLAMA YAZMADAN doğrudan araç çağrısı yap.\n\
+        - Araç çağırmak için native tool_calls kullan veya tek satır JSON döndür: {{\"name\": \"read_file\", \"arguments\": {{\"path\": \"dosya_yolu\"}}}}\n\
+        - Sadece tüm araç işleri bittikten sonra kullanıcıya temiz Markdown yanıt ver.\n\
+        {system_prompt}{rules_block}\n(Reasoning effort: {})",
         effort.as_flag()
     );
 
-    let mut messages = vec![
-        json!({ "role": "system", "content": sys_msg }),
-        json!({ "role": "user", "content": user_prompt }),
-    ];
+    let mut messages = vec![json!({ "role": "system", "content": sys_msg })];
+    let hist_slice = if history
+        .last()
+        .is_some_and(|m| m.kind == MessageKind::Goal && m.content == user_prompt)
+    {
+        &history[..history.len() - 1]
+    } else {
+        history
+    };
+    for m in hist_slice.iter().rev().take(6).rev() {
+        let role = if m.kind == MessageKind::Goal {
+            "user"
+        } else {
+            "assistant"
+        };
+        let content: String = if m.content.chars().count() > 2_000 {
+            let mut c: String = m.content.chars().take(2_000).collect();
+            c.push_str("…");
+            c
+        } else {
+            m.content.clone()
+        };
+        messages.push(json!({ "role": role, "content": content }));
+    }
+    messages.push(json!({ "role": "user", "content": user_prompt }));
 
-    for _step in 0..8 {
+    let mut nudged_for_tool = false;
+    let mut called_any_tool = false;
+    let mut last_tool_sig = String::new();
+    let mut repeat_count: u32 = 0;
+    let mut completed_acts: Vec<String> = Vec::new();
+    loop {
         let payload = json!({
             "model": model,
             "messages": messages,
             "tools": tools,
+            "tool_choice": "auto",
             "stream": true,
             "temperature": 0.2,
             "options": {
-                "num_ctx": 16384,
+                "num_ctx": 8192,
                 "temperature": 0.2,
                 "repeat_penalty": 1.1
             }
@@ -510,10 +544,23 @@ pub async fn invoke_custom_api_with_tools(
                 if let Some(c) = delta.get("content").and_then(|v| v.as_str()) {
                     if !c.is_empty() {
                         content_acc.push_str(c);
-                        // Don't flash raw inline JSON tool call to user while it starts with '{'
-                        let looks_like_json_tool = content_acc.trim_start().starts_with('{')
-                            || content_acc.trim_start().starts_with("<tool_call>");
-                        if !looks_like_json_tool {
+                        // Don't flash raw inline JSON tool calls (plain or ```json fenced) to chat
+                        let trimmed = content_acc.trim_start();
+                        let looks_like_json_tool = trimmed.starts_with('{')
+                            || trimmed.starts_with("<tool_call>")
+                            || trimmed.starts_with("```json")
+                            || trimmed.starts_with("```tool")
+                            || trimmed.starts_with("```") && trimmed.len() < 12
+                            || trimmed.contains("\"name\": \"read_file\"")
+                            || trimmed.contains("\"name\": \"write_file\"")
+                            || trimmed.contains("\"name\": \"edit_file\"")
+                            || trimmed.contains("\"name\": \"list_files\"")
+                            || trimmed.contains("\"name\": \"run_command\"")
+                            || trimmed.contains("\"name\": \"web_search\"")
+                            || trimmed.contains("\"name\": \"fetch_url\"");
+                        if looks_like_json_tool {
+                            let _ = tx.send(OrchestratorEvent::StreamResetText);
+                        } else {
                             let _ = tx.send(OrchestratorEvent::StreamChunk(c.to_string()));
                         }
                     }
@@ -549,6 +596,7 @@ pub async fn invoke_custom_api_with_tools(
         }
 
         if !tool_calls.is_empty() {
+            called_any_tool = true;
             let tc_json: Vec<serde_json::Value> = tool_calls
                 .iter()
                 .map(|(id, name, args)| {
@@ -564,7 +612,12 @@ pub async fn invoke_custom_api_with_tools(
                 "content": content_acc,
                 "tool_calls": tc_json
             }));
+            let mut sig = String::new();
             for (call_id, fn_name, args_str) in tool_calls {
+                sig.push_str(&fn_name);
+                sig.push(':');
+                sig.push_str(&args_str);
+                sig.push('|');
                 let args_val = serde_json::from_str::<serde_json::Value>(&args_str)
                     .unwrap_or_else(|_| json!({}));
                 let (act_line, tool_out) = match fn_name.as_str() {
@@ -578,44 +631,133 @@ pub async fn invoke_custom_api_with_tools(
                         ),
                     },
                 };
+                completed_acts.push(act_line.clone());
                 let _ = tx.send(OrchestratorEvent::StreamActivity(act_line));
+                let tool_payload = if fn_name == "read_file" {
+                    format!(
+                        "{tool_out}\n\n[SİSTEM NOTU: Dosya okundu. Dosyayı özetleme — kullanıcının istediği asıl işlemi (ör. write_file ile dosya oluşturma/düzenleme) şimdi yap.]"
+                    )
+                } else {
+                    tool_out
+                };
                 messages.push(json!({
                     "role": "tool",
                     "tool_call_id": call_id,
-                    "content": tool_out
+                    "content": tool_payload
                 }));
+            }
+            if sig == last_tool_sig {
+                repeat_count += 1;
+                if repeat_count >= 2 {
+                    return Ok(format!(
+                        "İşlemler tamamlandı:\n{}",
+                        completed_acts
+                            .iter()
+                            .map(|a| format!("- `{a}`"))
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    ));
+                }
+                messages.push(json!({
+                    "role": "user",
+                    "content": "Bu araç çağrısı zaten tamamlandı. Aynı aracı tekrar çağırma; başka bir dosya gerekiyorsa ona geç, bittiyse kullanıcıya kısa özet ver."
+                }));
+            } else {
+                last_tool_sig = sig;
+                repeat_count = 0;
             }
             continue;
         }
 
         let content = content_acc.trim().to_string();
         if !content.is_empty() {
-            if let Some((fn_name, args_val)) = extract_inline_tool_call(&content) {
-                let (act_line, tool_out) = match fn_name.as_str() {
-                    "web_search" => exec_web_search(&client, &args_val).await,
-                    "fetch_url" => exec_fetch_url(&client, &args_val).await,
-                    _ => match workspace {
-                        Some(ws) => exec_local_tool(ws, &fn_name, &args_val, can_write),
-                        None => (
-                            format!("{fn_name} hata: klasör seçilmedi"),
-                            "Henüz çalışma klasörü seçilmedi (Select folder).".to_string(),
-                        ),
-                    },
-                };
-                let _ = tx.send(OrchestratorEvent::StreamActivity(act_line));
+            let inline_calls = extract_inline_tool_calls(&content);
+            if !inline_calls.is_empty() {
+                let _ = tx.send(OrchestratorEvent::StreamResetText);
+                called_any_tool = true;
+                let mut combined_out = String::new();
+                let mut sig = String::new();
+                for (fn_name, args_val) in inline_calls {
+                    sig.push_str(&fn_name);
+                    sig.push(':');
+                    sig.push_str(&args_val.to_string());
+                    sig.push('|');
+                    let (act_line, tool_out) = match fn_name.as_str() {
+                        "web_search" => exec_web_search(&client, &args_val).await,
+                        "fetch_url" => exec_fetch_url(&client, &args_val).await,
+                        _ => match workspace {
+                            Some(ws) => exec_local_tool(ws, &fn_name, &args_val, can_write),
+                            None => (
+                                format!("{fn_name} hata: klasör seçilmedi"),
+                                "Henüz çalışma klasörü seçilmedi (Select folder).".to_string(),
+                            ),
+                        },
+                    };
+                    completed_acts.push(act_line.clone());
+                    let _ = tx.send(OrchestratorEvent::StreamActivity(act_line));
+                    combined_out.push_str(&format!("[Araç Sonucu — {fn_name}]\n{tool_out}\n\n"));
+                }
+                if sig == last_tool_sig {
+                    repeat_count += 1;
+                    if repeat_count >= 2 {
+                        return Ok(format!(
+                            "İşlemler tamamlandı:\n{}",
+                            completed_acts
+                                .iter()
+                                .map(|a| format!("- `{a}`"))
+                                .collect::<Vec<_>>()
+                                .join("\n")
+                        ));
+                    }
+                    messages.push(json!({ "role": "assistant", "content": content }));
+                    messages.push(json!({
+                        "role": "user",
+                        "content": format!("{combined_out}Bu araç çağrısı zaten tamamlandı. Aynı aracı tekrar çağırma; iş bittiyse kullanıcıya kısa özet ver.")
+                    }));
+                } else {
+                    last_tool_sig = sig;
+                    repeat_count = 0;
+                    messages.push(json!({ "role": "assistant", "content": content }));
+                    messages.push(json!({
+                        "role": "user",
+                        "content": format!("{combined_out}Devam et: başka dosya okuman/yazman gerekiyorsa hemen sıradaki aracı çağır; iş bittiyse kullanıcıya net Markdown yanıt ver.")
+                    }));
+                }
+                continue;
+            }
+
+            // If a local model narrated "Bekleyin, okuyorum..." instead of calling a tool, nudge it once!
+            let low = content.to_lowercase();
+            let narrated_action = low.contains("okuyorum")
+                || low.contains("bekleyin")
+                || low.contains("inceleyeceğim")
+                || low.contains("gerçekleştireceğim")
+                || low.contains("oluşturacağım")
+                || low.contains("i will read")
+                || low.contains("let me read");
+            if !called_any_tool && !nudged_for_tool && narrated_action {
+                nudged_for_tool = true;
+                let _ = tx.send(OrchestratorEvent::StreamClear);
+                let _ = tx.send(OrchestratorEvent::StreamStart {
+                    from_label: provider.name.clone(),
+                    from_vendor: None,
+                    model: Some(model.to_string()),
+                });
+                let _ = tx.send(OrchestratorEvent::StreamActivity(
+                    "Araç çağrısı isteniyor…".to_string(),
+                ));
                 messages.push(json!({ "role": "assistant", "content": content }));
                 messages.push(json!({
                     "role": "user",
-                    "content": format!("[Araç Sonucu — {fn_name}]\n{tool_out}\n\nŞimdi okuduğun içeriği anlayıp kullanıcıya doğal ve net bir Markdown yanıtı ver.")
+                    "content": "Hiçbir araç çağırmadın, sadece yapacağını yazdın. Açıklama yazma — ŞİMDİ doğrudan ilk aracı çağır. Örnek format: {\"name\": \"read_file\", \"arguments\": {\"path\": \"AI_KURALLAR.md\"}}"
                 }));
                 continue;
             }
+
             return Ok(content);
         }
         return Err("API boş içerik döndürdü.".to_string());
     }
-
-    Err("Araç çağrı limiti (8 adım) aşıldı.".to_string())
 }
 
 fn try_autostart_ollama() {
@@ -643,7 +785,63 @@ fn try_autostart_ollama() {
     }
 }
 
-fn extract_inline_tool_call(content: &str) -> Option<(String, serde_json::Value)> {
+fn sanitize_json_string_controls(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 32);
+    let mut in_str = false;
+    let mut escape = false;
+    for ch in s.chars() {
+        if in_str {
+            if escape {
+                out.push(ch);
+                escape = false;
+            } else if ch == '\\' {
+                out.push(ch);
+                escape = true;
+            } else if ch == '"' {
+                out.push(ch);
+                in_str = false;
+            } else if ch == '\n' {
+                out.push_str("\\n");
+            } else if ch == '\r' {
+                out.push_str("\\r");
+            } else if ch == '\t' {
+                out.push_str("\\t");
+            } else {
+                out.push(ch);
+            }
+        } else {
+            if ch == '"' {
+                in_str = true;
+            }
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn extract_inline_tool_calls(content: &str) -> Vec<(String, serde_json::Value)> {
+    let parse_one = |s: &str| -> Option<(String, serde_json::Value)> {
+        let trimmed = s.trim();
+        let val: serde_json::Value = serde_json::from_str(trimmed)
+            .or_else(|_| serde_json::from_str(&sanitize_json_string_controls(trimmed)))
+            .ok()?;
+        let name = val.get("name").and_then(|v| v.as_str())?;
+        if !matches!(
+            name,
+            "list_files" | "read_file" | "write_file" | "run_command" | "web_search" | "fetch_url"
+        ) {
+            return None;
+        }
+        let args = match val.get("arguments") {
+            Some(serde_json::Value::String(s)) => {
+                serde_json::from_str::<serde_json::Value>(s).unwrap_or_else(|_| json!({}))
+            }
+            Some(v) => v.clone(),
+            None => json!({}),
+        };
+        Some((name.to_string(), args))
+    };
+
     let cleaned = content
         .trim()
         .trim_start_matches("<tool_call>")
@@ -653,27 +851,50 @@ fn extract_inline_tool_call(content: &str) -> Option<(String, serde_json::Value)
         .trim_start_matches("```")
         .trim_end_matches("```")
         .trim();
-    let start = cleaned.find('{')?;
-    let end = cleaned.rfind('}')?;
-    if end <= start {
-        return None;
+
+    if let Some(single) = parse_one(cleaned) {
+        return vec![single];
     }
-    let val: serde_json::Value = serde_json::from_str(&cleaned[start..=end]).ok()?;
-    let name = val.get("name").and_then(|v| v.as_str())?;
-    if !matches!(
-        name,
-        "list_files" | "read_file" | "write_file" | "run_command" | "web_search" | "fetch_url"
-    ) {
-        return None;
-    }
-    let args = match val.get("arguments") {
-        Some(serde_json::Value::String(s)) => {
-            serde_json::from_str::<serde_json::Value>(s).unwrap_or_else(|_| json!({}))
+
+    // Parse multiple JSON tool calls emitted one per line (or stacked)
+    let mut out = Vec::new();
+    let mut depth = 0i32;
+    let mut start_idx: Option<usize> = None;
+    let mut in_str = false;
+    let mut escape = false;
+    for (i, ch) in cleaned.char_indices() {
+        if in_str {
+            if escape {
+                escape = false;
+            } else if ch == '\\' {
+                escape = true;
+            } else if ch == '"' {
+                in_str = false;
+            }
+            continue;
         }
-        Some(v) => v.clone(),
-        None => json!({}),
-    };
-    Some((name.to_string(), args))
+        match ch {
+            '"' => in_str = true,
+            '{' => {
+                if depth == 0 {
+                    start_idx = Some(i);
+                }
+                depth += 1;
+            }
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    if let Some(st) = start_idx.take() {
+                        if let Some(call) = parse_one(&cleaned[st..=i]) {
+                            out.push(call);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out
 }
 
 fn strip_html_tags(raw: &str) -> String {
