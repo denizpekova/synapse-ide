@@ -319,7 +319,11 @@ fn build_cli_args(
             }
         }
         SubscriptionVendor::AntigravityCli => {
-            if !has_flag(&args, "--effort") {
+            let model_has_effort = m.ends_with("-low")
+                || m.ends_with("-medium")
+                || m.ends_with("-high")
+                || m.ends_with("-xhigh");
+            if !model_has_effort && !has_flag(&args, "--effort") {
                 args.push("--effort".to_string());
                 args.push(effort.as_flag().to_string());
             }
@@ -346,29 +350,50 @@ async fn run_official_cli_streaming(
     workspace: Option<&Path>,
     stream_tx: &mpsc::UnboundedSender<OrchestratorEvent>,
 ) -> Result<String, String> {
-    let display_cmd = format!("{program} {}", args.join(" "));
     let full_prompt = format!(
         "=== SYSTEM ROLE ===\n{system_prompt}\n\n=== TASK / CONTEXT ===\n{user_prompt}\n"
     );
 
-    let mut cmd = build_direct_command(program, args);
+    let mut effective_args: Vec<String> = args.to_vec();
+    let use_stdin = if vendor == SubscriptionVendor::AntigravityCli {
+        if let Some(pos) = effective_args
+            .iter()
+            .position(|a| a == "-p" || a == "--print")
+        {
+            effective_args[pos] = format!("-p={full_prompt}");
+        } else {
+            effective_args.push(format!("-p={full_prompt}"));
+        }
+        false
+    } else {
+        true
+    };
+
+    let display_cmd = format!("{program} {}", args.join(" "));
+    let mut cmd = build_direct_command(program, &effective_args);
     if let Some(ws) = workspace {
         cmd.current_dir(ws);
     }
-    cmd.stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped());
+    cmd.stdin(if use_stdin {
+        std::process::Stdio::piped()
+    } else {
+        std::process::Stdio::null()
+    })
+    .stdout(std::process::Stdio::piped())
+    .stderr(std::process::Stdio::piped());
 
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("'{display_cmd}' başlatılamadı (Abonelikler'den kur/bağla): {e}"))?;
 
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin
-            .write_all(full_prompt.as_bytes())
-            .await
-            .map_err(|e| format!("stdin yazma hatası ({display_cmd}): {e}"))?;
-        drop(stdin);
+    if use_stdin {
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin
+                .write_all(full_prompt.as_bytes())
+                .await
+                .map_err(|e| format!("stdin yazma hatası ({display_cmd}): {e}"))?;
+            drop(stdin);
+        }
     }
 
     let stdout = child
@@ -475,6 +500,13 @@ fn extract_stream_delta(vendor: SubscriptionVendor, v: &serde_json::Value) -> Op
         return Some(t.to_string());
     }
     if vendor == SubscriptionVendor::AntigravityCli {
+        if let Some(t) = v
+            .pointer("/step_update/text_delta")
+            .and_then(|x| x.as_str())
+            .filter(|s| !s.is_empty())
+        {
+            return Some(t.to_string());
+        }
         if v.get("type").and_then(|x| x.as_str()) == Some("text") {
             if let Some(t) = v
                 .get("text")
@@ -531,6 +563,16 @@ fn extract_final_message(vendor: SubscriptionVendor, v: &serde_json::Value) -> O
                 .join("");
             if !joined.trim().is_empty() {
                 return Some(joined);
+            }
+        }
+    }
+
+    if vendor == SubscriptionVendor::AntigravityCli {
+        if v.get("event").and_then(|x| x.as_str()) == Some("result") {
+            if let Some(r) = v.pointer("/result/response").and_then(|x| x.as_str()) {
+                if !r.trim().is_empty() {
+                    return Some(r.to_string());
+                }
             }
         }
     }

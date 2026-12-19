@@ -320,6 +320,7 @@ pub async fn start_local_server(shared: SharedState) -> u16 {
         .route("/api/workspace/close", post(close_workspace))
         .route("/api/file/open", post(open_file))
         .route("/api/file/save", post(save_file))
+        .route("/api/file/attach", post(attach_files))
         .route("/api/pipeline/start", post(send_planner_message))
         .route("/api/pipeline/approve", post(approve_and_dispatch))
         .route("/api/mode/set", post(set_chat_mode))
@@ -499,6 +500,85 @@ async fn open_file(
             message: format!("Dosya okunamadı: {e}"),
         }),
     }
+}
+
+#[derive(Serialize)]
+struct AttachedFile {
+    name: String,
+    path: String,
+    content: String,
+}
+
+#[derive(Serialize)]
+struct AttachResp {
+    ok: bool,
+    files: Vec<AttachedFile>,
+    message: String,
+}
+
+async fn attach_files() -> Json<AttachResp> {
+    let picked = tokio::task::spawn_blocking(|| {
+        rfd::FileDialog::new()
+            .set_title("Mesaja Dosya Ekle (.md, .txt, kod...)")
+            .add_filter(
+                "Metin & Kod",
+                &[
+                    "md", "txt", "rs", "js", "ts", "tsx", "jsx", "json", "toml", "yaml", "yml",
+                    "py", "lua", "html", "css", "sql", "xml", "csv",
+                ],
+            )
+            .add_filter("Tüm Dosyalar", &["*"])
+            .pick_files()
+    })
+    .await
+    .ok()
+    .flatten();
+
+    let Some(paths) = picked else {
+        return Json(AttachResp {
+            ok: false,
+            files: Vec::new(),
+            message: "Dosya seçilmedi.".to_string(),
+        });
+    };
+
+    let mut files = Vec::new();
+    for p in paths {
+        let name = p
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| "dosya".to_string());
+        match fs::read_to_string(&p) {
+            Ok(raw) => {
+                let content = if raw.len() > 60_000 {
+                    let mut cut: String = raw.chars().take(60_000).collect();
+                    cut.push_str("\n... [kısaltıldı]");
+                    cut
+                } else {
+                    raw
+                };
+                files.push(AttachedFile {
+                    name,
+                    path: p.display().to_string(),
+                    content,
+                });
+            }
+            Err(_) => {
+                files.push(AttachedFile {
+                    name,
+                    path: p.display().to_string(),
+                    content: "[Okunamayan veya ikili dosya]".to_string(),
+                });
+            }
+        }
+    }
+
+    let count = files.len();
+    Json(AttachResp {
+        ok: true,
+        files,
+        message: format!("{count} dosya eklendi."),
+    })
 }
 
 async fn save_file(

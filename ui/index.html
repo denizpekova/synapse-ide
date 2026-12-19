@@ -437,6 +437,48 @@
     border-color: color-mix(in srgb, var(--bright) 67%, transparent);
     box-shadow: 0 20px 78px var(--accent-line), inset 0 1px #ffffff35, 0 0 0 5px var(--wash);
   }
+  .attach-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 8px;
+  }
+  .attach-row:empty { display: none; }
+  .attach-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-family: var(--font-mono);
+    background: rgba(255, 255, 255, 0.07);
+    border: 1px solid var(--border-strong);
+    color: var(--text-primary);
+  }
+  .attach-chip button {
+    border: none;
+    background: transparent;
+    color: var(--text-muted);
+    cursor: pointer;
+    font-size: 13px;
+    line-height: 1;
+    padding: 0 2px;
+  }
+  .attach-chip button:hover { color: var(--err-fg); }
+  .attach-btn {
+    border: 1px solid var(--border);
+    background: transparent;
+    color: var(--text-secondary);
+    border-radius: 8px;
+    width: 30px;
+    height: 28px;
+    display: inline-grid;
+    place-items: center;
+    cursor: pointer;
+    transition: background 0.15s, color 0.15s;
+  }
+  .attach-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
   .composer-box textarea {
     width: 100%;
     background: transparent;
@@ -1514,9 +1556,13 @@ SOFTWARE.
         <div class="composer-outer">
           <div class="composer-box-wrap">
             <div class="composer-box">
+              <div class="attach-row" id="attach-row"></div>
               <textarea id="goal-input" spellcheck="false" aria-label="Görev veya soru" placeholder="Bir fikir, görev veya hata mesajı yaz…"></textarea>
               <div class="composer-inner-bar">
                 <div class="subbar-group">
+                  <button class="attach-btn" type="button" onclick="pickAttachFiles()" title="Dosya ekle (.md, .txt, kod)" aria-label="Dosya ekle">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+                  </button>
                   <select aria-label="Çalıştırma modu" class="mini-select" id="mode-select" style="padding:3px 7px; font-size:12px;">
                     <option value="DemoSimulation">Demo</option>
                     <option value="LiveCli">Resmî CLI</option>
@@ -2887,10 +2933,50 @@ function updatePanels(container, markup) {
   container.querySelectorAll('details').forEach(d => d.open = expanded.includes(d.dataset.key));
 }
 
+let attachedFiles = [];
+
+function renderAttachments() {
+  const row = document.getElementById('attach-row');
+  if (!row) return;
+  row.innerHTML = attachedFiles.map((f, i) => `
+    <span class="attach-chip" title="${escapeHtml(f.path)}">
+      <span>${escapeHtml(f.name)}</span>
+      <button type="button" onclick="removeAttachment(${i})" aria-label="Kaldır">×</button>
+    </span>
+  `).join('');
+}
+
+function removeAttachment(idx) {
+  attachedFiles.splice(idx, 1);
+  renderAttachments();
+}
+
+async function pickAttachFiles() {
+  const r = await api('/api/file/attach', {});
+  if (r.ok && r.files && r.files.length) {
+    for (const f of r.files) {
+      if (!attachedFiles.some(x => x.path === f.path)) {
+        attachedFiles.push(f);
+      }
+    }
+    renderAttachments();
+    showToast(r.message);
+  } else if (r.message && r.message !== 'Dosya seçilmedi.') {
+    showToast(r.message);
+  }
+}
+
 async function startPipeline() {
   const input = document.getElementById('goal-input');
-  const goal = input.value.trim();
-  if (!goal) { showToast('Önce bir mesaj yaz.'); return; }
+  let goal = input.value.trim();
+  if (!goal && attachedFiles.length === 0) { showToast('Önce bir mesaj yaz veya dosya ekle.'); return; }
+  if (attachedFiles.length > 0) {
+    const blocks = attachedFiles.map(f => {
+      const ext = (f.name.split('.').pop() || '').toLowerCase();
+      return `\n\n### Ekli Dosya: ${f.name}\n\`\`\`${ext}\n${f.content}\n\`\`\``;
+    }).join('');
+    goal = (goal || 'Ekli dosyaları incele.') + blocks;
+  }
   const mode = document.getElementById('mode-select').value;
   const max_rounds = parseInt(document.getElementById('rounds-select').value, 10) || 3;
   const council_mode = appState ? appState.council_mode : true;
@@ -2899,8 +2985,13 @@ async function startPipeline() {
   const direct_custom_id = appState ? appState.direct_custom_id : null;
   const direct_model = appState ? appState.direct_model : 'claude-opus-5-5';
   const r = await api('/api/pipeline/start', { goal, mode, council_mode, effort, direct_vendor, direct_custom_id, direct_model, max_rounds });
-  if (r.ok) input.value = '';
-  else showToast(r.message);
+  if (r.ok) {
+    input.value = '';
+    attachedFiles = [];
+    renderAttachments();
+  } else {
+    showToast(r.message);
+  }
   pollState();
 }
 
