@@ -89,6 +89,9 @@ pub struct AppState {
     pub custom_providers: Vec<CustomLlmProvider>,
     pub quotas: Vec<VendorQuota>,
     pub model_catalog: HashMap<SubscriptionVendor, Vec<crate::models::ModelEntry>>,
+    pub skills: Vec<crate::skills::Skill>,
+    pub external_skills: Vec<crate::skills::Skill>,
+    pub selected_skills: Vec<String>,
     pub models_fetched_at: Option<std::time::Instant>,
     pub council: Vec<CouncilStep>,
     pub active_template: String,
@@ -139,6 +142,11 @@ impl AppState {
         let lang: String = load_json_config("lang.json").unwrap_or_else(|| "tr".to_string());
         let design_md = fs::read_to_string(config_dir().join("DESIGN.md")).unwrap_or_default();
         let mcp_servers = crate::mcp::load_mcps();
+        let skills = crate::skills::list_installed();
+        let external_skills = crate::skills::discover_external(&skills);
+        let mut selected_skills: Vec<String> =
+            load_json_config("skills_selected.json").unwrap_or_default();
+        selected_skills.retain(|n| skills.iter().any(|s| &s.name == n));
 
         Self {
             workspace_root: None,
@@ -179,6 +187,9 @@ impl AppState {
             custom_providers,
             quotas,
             model_catalog: crate::models::fallback_all(),
+            skills,
+            external_skills,
+            selected_skills,
             models_fetched_at: None,
             council,
             active_template: "default".to_string(),
@@ -343,14 +354,55 @@ impl AppState {
         };
     }
 
+    /// Extra system-prompt text: DESIGN.md rules plus the skills the user ticked.
     pub fn design_prompt_block(&self) -> Option<String> {
+        let mut out = String::new();
         let trimmed = self.design_md.trim();
-        if trimmed.is_empty() {
-            return None;
+        if !trimmed.is_empty() {
+            out.push_str(&format!(
+                "\n\n[DESIGN.md — ZORUNLU TASARIM KURALLARI]\nTüm arayüz ve tasarım çıktılarında aşağıdaki kurallara birebir uy:\n{trimmed}\n[/DESIGN.md]"
+            ));
         }
-        Some(format!(
-            "\n\n[DESIGN.md — ZORUNLU TASARIM KURALLARI]\nTüm arayüz ve tasarım çıktılarında aşağıdaki kurallara birebir uy:\n{trimmed}\n[/DESIGN.md]"
-        ))
+        if let Some(sk) = crate::skills::prompt_block(&self.skills, &self.selected_skills) {
+            out.push_str(&sk);
+        }
+        if out.is_empty() {
+            None
+        } else {
+            Some(out)
+        }
+    }
+
+    pub fn reload_skills(&mut self) {
+        self.skills = crate::skills::list_installed();
+        self.external_skills = crate::skills::discover_external(&self.skills);
+        let known = self.skills.clone();
+        self.selected_skills
+            .retain(|n| known.iter().any(|s| &s.name == n));
+    }
+
+    pub fn toggle_skill(&mut self, name: &str) {
+        if let Some(i) = self.selected_skills.iter().position(|n| n == name) {
+            self.selected_skills.remove(i);
+        } else {
+            self.selected_skills.push(name.to_string());
+        }
+        save_json_config("skills_selected.json", &self.selected_skills);
+    }
+
+    /// Import a skill folder or SKILL.md and select it.
+    pub fn import_skill(&mut self, path: &std::path::Path) {
+        match crate::skills::import(path) {
+            Ok(skill) => {
+                self.reload_skills();
+                if !self.selected_skills.contains(&skill.name) {
+                    self.selected_skills.push(skill.name.clone());
+                    save_json_config("skills_selected.json", &self.selected_skills);
+                }
+                self.status_toast = format!("Skill eklendi: {}", skill.name);
+            }
+            Err(e) => self.status_toast = format!("Skill eklenemedi: {e}"),
+        }
     }
 
     pub fn set_theme(&mut self, id: &str) {

@@ -9,6 +9,14 @@ use std::path::Path;
 
 fn main() {
     println!("cargo:rerun-if-changed=src/icon.rs");
+    // Release version: `VERSION` (may have 4 parts, e.g. 0.5.5.1); Cargo.toml only allows 3.
+    println!("cargo:rerun-if-changed=VERSION");
+    let version = std::fs::read_to_string("VERSION")
+        .map(|v| v.trim().to_string())
+        .ok()
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| std::env::var("CARGO_PKG_VERSION").unwrap_or_default());
+    println!("cargo:rustc-env=SYNAPSE_VERSION={version}");
     #[cfg(target_os = "windows")]
     {
         println!("cargo:rustc-link-lib=advapi32");

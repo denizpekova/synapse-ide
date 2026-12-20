@@ -37,6 +37,7 @@ impl AssetSource for SynapseAssets {
             "icons/openai.svg" => Some(include_bytes!("../../assets/icons/openai.svg")),
             "icons/claude.svg" => Some(include_bytes!("../../assets/icons/claude.svg")),
             "icons/antigravity.svg" => Some(include_bytes!("../../assets/icons/antigravity.svg")),
+            "icons/sparkles.svg" => Some(include_bytes!("../../assets/icons/sparkles.svg")),
             "icons/zap.svg" => Some(include_bytes!("../../assets/icons/zap.svg")),
             "icons/rotate-ccw.svg" => Some(include_bytes!("../../assets/icons/rotate-ccw.svg")),
             _ => None,

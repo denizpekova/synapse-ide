@@ -10,6 +10,7 @@ mod orchestrator;
 mod protocol;
 mod providers;
 mod quota;
+mod skills;
 mod state;
 mod subscriptions;
 mod ui;

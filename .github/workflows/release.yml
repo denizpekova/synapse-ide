@@ -37,7 +37,11 @@ jobs:
           elif [[ "${{ github.ref }}" == refs/tags/v* ]]; then
             TAG="${{ github.ref_name }}"
           else
-            VER_TOML=$(grep -m1 '^version' Cargo.toml | sed -E 's/version\s*=\s*"([^"]+)"/\1/')
+            if [ -s VERSION ]; then
+              VER_TOML=$(tr -d '[:space:]' < VERSION)
+            else
+              VER_TOML=$(grep -m1 '^version' Cargo.toml | sed -E 's/version\s*=\s*"([^"]+)"/\1/')
+            fi
             TAG="v${VER_TOML}"
           fi
           VER="${TAG#v}"

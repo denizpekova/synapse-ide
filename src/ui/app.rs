@@ -72,6 +72,8 @@ pub struct SynapseApp {
     model_query: String,
     model_group: usize,
     model_show_more: bool,
+    show_skills_menu: bool,
+    skills_query: String,
     show_cmd_palette: bool,
     cmd_query: String,
     cmd_selected: usize,
@@ -168,6 +170,8 @@ impl SynapseApp {
             model_query: String::new(),
             model_group: 0,
             model_show_more: false,
+            show_skills_menu: false,
+            skills_query: String::new(),
             show_cmd_palette: false,
             cmd_query: String::new(),
             cmd_selected: 0,
@@ -347,6 +351,7 @@ impl SynapseApp {
         match kind {
             "access" => self.show_access_menu = false,
             "branch" => self.show_branch_menu = false,
+            "skills" => self.show_skills_menu = false,
             _ => self.show_model_menu = false,
         }
         self.dismissed_menu = Some((kind, std::time::Instant::now()));
@@ -397,6 +402,313 @@ impl SynapseApp {
         cx.notify();
     }
 
+
+    fn pick_skill(&mut self, folder: bool) {
+        let shared = self.shared.clone();
+        std::thread::spawn(move || {
+            let dlg = rfd::FileDialog::new().set_title("Skill ekle");
+            let picked = if folder {
+                dlg.pick_folder()
+            } else {
+                dlg.add_filter("Markdown", &["md"]).pick_file()
+            };
+            if let Some(p) = picked {
+                if let Ok(mut s) = shared.lock() {
+                    s.import_skill(&p);
+                }
+            }
+        });
+    }
+
+    fn open_skills_menu(&mut self) {
+        self.show_skills_menu = self.menu_toggle_target("skills", self.show_skills_menu);
+        self.show_access_menu = false;
+        self.show_branch_menu = false;
+        self.show_model_menu = false;
+        if self.show_skills_menu {
+            self.skills_query.clear();
+            if let Ok(mut s) = self.shared.lock() {
+                s.reload_skills();
+            }
+        }
+    }
+
+    fn skill_row(
+        &self,
+        id: String,
+        skill: crate::skills::Skill,
+        checked: bool,
+        installed: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let name = skill.name.clone();
+        let dir = skill.dir.clone();
+        let accent = gpui::rgb(ZeronTheme::ACCENT_SOFT);
+        div()
+            .id(SharedString::from(id))
+            .px(px(8.0))
+            .py(px(5.0))
+            .rounded(px(8.0))
+            .cursor_pointer()
+            .hover(|el| el.bg(ZeronTheme::hover_bg()))
+            .flex()
+            .items_center()
+            .gap(px(10.0))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                if let Ok(mut s) = this.shared.lock() {
+                    if installed {
+                        s.toggle_skill(&name);
+                    } else {
+                        s.import_skill(&dir);
+                    }
+                }
+                cx.notify();
+            }))
+            .child(if installed {
+                div()
+                    .w(px(15.0))
+                    .h(px(15.0))
+                    .flex_shrink_0()
+                    .rounded(px(4.0))
+                    .border_1()
+                    .border_color(if checked { accent } else { ZeronTheme::text_muted().into() })
+                    .when(checked, |el| el.bg(accent))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .when(checked, |el| {
+                        el.child(lucide("check", 11.0, gpui::rgb(ZeronTheme::CTA_INK)))
+                    })
+            } else {
+                div()
+                    .w(px(15.0))
+                    .h(px(15.0))
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(lucide("plus", 13.0, ZeronTheme::text_muted()))
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .text_size(px(12.5))
+                            .text_color(if checked {
+                                ZeronTheme::text_primary()
+                            } else {
+                                ZeronTheme::text_secondary()
+                            })
+                            .truncate()
+                            .child(skill.name.clone()),
+                    )
+                    .when(!skill.description.is_empty(), |el| {
+                        el.child(
+                            div()
+                                .text_size(px(10.5))
+                                .text_color(ZeronTheme::text_muted())
+                                .truncate()
+                                .child(skill.description.clone()),
+                        )
+                    }),
+            )
+    }
+
+    fn render_skills_pill(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let count = self.shared.lock().unwrap().selected_skills.len();
+        let on = count > 0 || self.show_skills_menu;
+        let tint = if on {
+            gpui::rgb(ZeronTheme::ACCENT_SOFT)
+        } else {
+            ZeronTheme::text_secondary().into()
+        };
+        div()
+            .id("composer-skills")
+            .h(px(24.0))
+            .px(px(10.0))
+            .rounded_full()
+            .bg(ZeronTheme::input_bg())
+            .border_1()
+            .border_color(if self.show_skills_menu {
+                tint
+            } else {
+                ZeronTheme::divider()
+            })
+            .flex()
+            .items_center()
+            .gap(px(5.0))
+            .text_size(px(11.0))
+            .text_color(tint)
+            .cursor_pointer()
+            .hover(|el| el.text_color(ZeronTheme::text_primary()))
+            .on_click(cx.listener(|this, _, _, cx| {
+                cx.stop_propagation();
+                this.open_skills_menu();
+                cx.notify();
+            }))
+            .child(lucide("sparkles", 12.0, tint))
+            .child(if count > 0 {
+                format!("{} · {count}", self.tr("Skill", "Skills"))
+            } else {
+                self.tr("Skill seç", "Select skills").to_string()
+            })
+    }
+
+    fn render_skills_menu(
+        &self,
+        top: Option<f32>,
+        bottom: Option<f32>,
+        left: f32,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let (installed, external, selected) = {
+            let s = self.shared.lock().unwrap();
+            (
+                s.skills.clone(),
+                s.external_skills.clone(),
+                s.selected_skills.clone(),
+            )
+        };
+        let q = self.skills_query.trim().to_lowercase();
+        let hit = |s: &crate::skills::Skill| {
+            q.is_empty()
+                || s.name.to_lowercase().contains(&q)
+                || s.description.to_lowercase().contains(&q)
+        };
+        let inst: Vec<_> = installed.iter().filter(|s| hit(s)).cloned().collect();
+        let ext: Vec<_> = external.iter().filter(|s| hit(s)).cloned().collect();
+
+        let header = |text: &'static str| {
+            div()
+                .px(px(8.0))
+                .pt(px(6.0))
+                .pb(px(2.0))
+                .text_size(px(10.0))
+                .text_color(ZeronTheme::text_muted())
+                .child(text)
+        };
+        let note = |text: &'static str| {
+            div()
+                .px(px(10.0))
+                .py(px(8.0))
+                .text_size(px(11.5))
+                .text_color(ZeronTheme::text_muted())
+                .child(text)
+        };
+
+        let mut list = div()
+            .id("skills-list")
+            .max_h(px(190.0))
+            .overflow_y_scroll()
+            .p(px(4.0))
+            .flex()
+            .flex_col()
+            .gap(px(2.0));
+        if installed.is_empty() && external.is_empty() {
+            list = list.child(note(self.tr(
+                "Henüz skill eklenmedi. Aşağıdan bir klasör ya da SKILL.md ekle.",
+                "No skills yet. Add a folder or SKILL.md below.",
+            )));
+        } else if inst.is_empty() && ext.is_empty() {
+            list = list.child(note(self.tr("Sonuç yok", "No results")));
+        }
+        if !inst.is_empty() {
+            list = list.child(header(self.tr("Eklenenler", "Added")));
+            for (i, s) in inst.into_iter().enumerate() {
+                let checked = selected.contains(&s.name);
+                list = list.child(self.skill_row(format!("skill-i-{i}"), s, checked, true, cx));
+            }
+        }
+        if !ext.is_empty() {
+            list = list.child(header(self.tr("Bulundu (eklemek için tıkla)", "Found (click to add)")));
+            for (i, s) in ext.into_iter().enumerate() {
+                list = list.child(self.skill_row(format!("skill-e-{i}"), s, false, false, cx));
+            }
+        }
+
+        let search = div()
+            .h(px(34.0))
+            .px(px(12.0))
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .border_b_1()
+            .border_color(ZeronTheme::divider())
+            .child(lucide("search", 13.0, ZeronTheme::text_muted()))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .text_size(px(12.5))
+                    .child(if self.skills_query.is_empty() {
+                        div()
+                            .text_color(ZeronTheme::text_muted())
+                            .child(self.tr("Skill ara…", "Search skills…"))
+                    } else {
+                        div()
+                            .text_color(ZeronTheme::text_primary())
+                            .child(self.skills_query.clone())
+                    })
+                    .child(self.render_caret()),
+            );
+
+        let add_btn = |id: &'static str, label: &'static str, folder: bool, cx: &mut Context<Self>| {
+            div()
+                .id(id)
+                .flex_1()
+                .h(px(26.0))
+                .rounded(px(7.0))
+                .bg(ZeronTheme::input_bg())
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap(px(5.0))
+                .text_size(px(11.0))
+                .text_color(ZeronTheme::text_secondary())
+                .cursor_pointer()
+                .hover(|el| el.bg(ZeronTheme::hover_bg()).text_color(ZeronTheme::text_primary()))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.pick_skill(folder);
+                    cx.notify();
+                }))
+                .child(lucide("plus", 12.0, ZeronTheme::text_muted()))
+                .child(label)
+        };
+        let footer = div()
+            .p(px(6.0))
+            .border_t_1()
+            .border_color(ZeronTheme::divider())
+            .flex()
+            .gap(px(6.0))
+            .child(add_btn("skill-add-dir", self.tr("Klasör ekle", "Add folder"), true, cx))
+            .child(add_btn("skill-add-file", self.tr("SKILL.md ekle", "Add SKILL.md"), false, cx));
+
+        div()
+            .id("skills-menu")
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| this.dismiss_menu("skills", cx)))
+            .absolute()
+            .when_some(top, |el, t| el.top(px(t)))
+            .when_some(bottom, |el, b| el.bottom(px(b)))
+            .left(px(left))
+            .w(px(320.0))
+            .rounded(px(12.0))
+            .overflow_hidden()
+            .bg(ZeronTheme::composer_outer())
+            .border_1()
+            .border_color(ZeronTheme::composer_outer_border())
+            .flex()
+            .flex_col()
+            .child(search)
+            .child(list)
+            .child(footer)
+    }
+
     /// Start the model picker on the group of the currently selected model, with an empty search.
     fn reset_model_picker(&mut self) {
         self.model_query.clear();
@@ -431,6 +743,7 @@ impl SynapseApp {
             self.show_access_menu = false;
             self.show_branch_menu = false;
             self.show_model_menu = false;
+            self.show_skills_menu = false;
             cx.notify();
             return;
         }
@@ -562,22 +875,38 @@ impl SynapseApp {
             return;
         }
 
-        if self.show_model_menu {
+        if self.show_model_menu || self.show_skills_menu {
+            let skills = self.show_skills_menu;
             match key {
-                "escape" => self.show_model_menu = false,
+                "escape" => {
+                    self.show_model_menu = false;
+                    self.show_skills_menu = false;
+                }
                 "backspace" => {
-                    self.model_query.pop();
+                    if skills {
+                        self.skills_query.pop();
+                    } else {
+                        self.model_query.pop();
+                    }
                 }
                 "v" if mods.control || mods.platform => {
                     if let Some(text) = cx.read_from_clipboard().and_then(|i| i.text()) {
-                        self.model_query.push_str(text.trim());
+                        if skills {
+                            self.skills_query.push_str(text.trim());
+                        } else {
+                            self.model_query.push_str(text.trim());
+                        }
                     }
                 }
                 _ => {
                     if !mods.control && !mods.platform {
                         if let Some(ch) = ev.keystroke.key_char.as_deref() {
                             if !ch.is_empty() && ch.chars().all(|c| !c.is_control()) {
-                                self.model_query.push_str(ch);
+                                if skills {
+                                    self.skills_query.push_str(ch);
+                                } else {
+                                    self.model_query.push_str(ch);
+                                }
                             }
                         }
                     }
@@ -3230,7 +3559,8 @@ impl SynapseApp {
                                             .child(lucide("shield", 12.0, gpui::rgb(perm_text)))
                                             .child(access_label)
                                             .child(lucide("chevron-down", 12.0, gpui::rgb(perm_text))),
-                                    ),
+                                    )
+                                    .child(self.render_skills_pill(cx)),
                             )
                             .child(
                                 div()
@@ -3322,6 +3652,14 @@ impl SynapseApp {
             })
             .when(self.show_model_menu, |el| {
                 el.child(self.render_model_menu(cx))
+            })
+            .when(self.show_skills_menu, |el| {
+                el.child(self.render_skills_menu(
+                    None,
+                    Some(44.0),
+                    166.0,
+                    cx,
+                ))
             });
 
         outer
@@ -3851,6 +4189,7 @@ impl SynapseApp {
             PermissionMode::WorkspaceWrite => gpui::rgb(ZeronTheme::WORKSPACE_TEXT),
             PermissionMode::Quest => gpui::rgb(ZeronTheme::QUEST_TEXT),
         };
+        let skills_count = self.shared.lock().unwrap().selected_skills.len();
 
         let access_menu = self.show_access_menu.then(|| {
             let mut menu = div()
@@ -4120,6 +4459,32 @@ impl SynapseApp {
                                     )
                                     .child(
                                         div()
+                                            .id("dock-skills-btn")
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(5.0))
+                                            .text_size(px(11.5))
+                                            .text_color(if skills_count > 0 || self.show_skills_menu {
+                                                gpui::rgb(ZeronTheme::ACCENT_SOFT)
+                                            } else {
+                                                ZeronTheme::text_muted()
+                                            })
+                                            .cursor_pointer()
+                                            .hover(|el| el.text_color(ZeronTheme::text_primary()))
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                cx.stop_propagation();
+                                                this.open_skills_menu();
+                                                cx.notify();
+                                            }))
+                                            .child(lucide("sparkles", 12.0, ZeronTheme::text_muted()))
+                                            .child(if skills_count > 0 {
+                                                format!("{} · {skills_count}", self.tr("Skill", "Skills"))
+                                            } else {
+                                                self.tr("Skill seç", "Select skills").to_string()
+                                            }),
+                                    )
+                                    .child(
+                                        div()
                                             .id("dock-ws-btn")
                                             .flex()
                                             .items_center()
@@ -4204,6 +4569,9 @@ impl SynapseApp {
                             })
                             .when(self.show_model_menu, |el| {
                                 el.child(self.render_model_menu(cx))
+                            })
+                            .when(self.show_skills_menu, |el| {
+                                el.child(self.render_skills_menu(None, Some(28.0), 110.0, cx))
                             }),
                     ),
             )

@@ -3,7 +3,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::Duration;
 
-pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const CURRENT_VERSION: &str = env!("SYNAPSE_VERSION");
 const LATEST_RELEASE_API: &str =
     "https://api.github.com/repos/denizpekova/synapse-ide/releases/latest";
 
@@ -213,4 +213,17 @@ fn is_newer_version(latest: &str, current: &str) -> bool {
         }
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_newer_version;
+
+    #[test]
+    fn four_part_versions_compare() {
+        assert!(is_newer_version("0.5.5.1", "0.5.5"));
+        assert!(!is_newer_version("0.5.5.1", "0.5.5.1"));
+        assert!(!is_newer_version("0.5.5", "0.5.5.1"));
+        assert!(is_newer_version("0.5.6", "0.5.5.1"));
+    }
 }
